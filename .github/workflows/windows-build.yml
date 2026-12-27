@@ -1,0 +1,100 @@
+# Builds the portable Windows version of this fork.
+# Library versions and options follow the official .appveyor.yml.
+name: Windows Build
+
+on:
+  push:
+    branches: [my-gold]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WX_VER: 3.3.4
+  CURL_VER: 8_5_0
+  WX_DIR: C:\wxWidgets
+  CURL_DIR: C:\libcurl
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Restore libraries
+        id: libs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            C:\wxWidgets
+            C:\libcurl
+          key: libs-wx${{ env.WX_VER }}-curl${{ env.CURL_VER }}-win2022-x64-v1
+
+      - name: Build wxWidgets
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" amd64 || exit /b 1
+          curl -fsSL -o "%RUNNER_TEMP%\wx.7z" https://github.com/wxWidgets/wxWidgets/releases/download/v%WX_VER%/wxWidgets-%WX_VER%.7z || exit /b 1
+          7z x -y "-o%WX_DIR%" "%RUNNER_TEMP%\wx.7z" > nul || exit /b 1
+          cd /d %WX_DIR% || exit /b 1
+          cmake . -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DwxBUILD_SHARED=1 -DwxUSE_WEBVIEW_EDGE=ON -DwxBUILD_VENDOR=mmex || exit /b 1
+          cmake --build . || exit /b 1
+          dir lib
+
+      - name: Build libcurl
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth=1 -b curl-%CURL_VER% https://github.com/curl/curl.git "%RUNNER_TEMP%\curl" || exit /b 1
+          cmake -S "%RUNNER_TEMP%\curl" -B "%RUNNER_TEMP%\curl\build" -G "Visual Studio 17 2022" -A x64 -DBUILD_CURL_EXE=OFF -DHTTP_ONLY=ON -DENABLE_MANUAL=OFF -DCURL_USE_SCHANNEL=ON -DBUILD_TESTING=OFF "-DCMAKE_INSTALL_PREFIX=%CURL_DIR%" || exit /b 1
+          cmake --build "%RUNNER_TEMP%\curl\build" --target install --config Release -- /maxcpucount /verbosity:minimal /nologo || exit /b 1
+
+      - name: Save libraries
+        if: steps.libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            C:\wxWidgets
+            C:\libcurl
+          key: ${{ steps.libs.outputs.cache-primary-key }}
+
+      - name: Install gettext
+        run: C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-x86_64-gettext-tools"
+
+      - name: Build Money Manager Ex
+        env:
+          wxwin: C:\wxWidgets
+          CL: /MP
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -T host=x64 "-DCMAKE_PREFIX_PATH=%CURL_DIR%" -DwxWidgets_USE_REL_AND_DBG=0 -DGETTEXT_MSGFMT_EXECUTABLE=C:/msys64/mingw64/bin/msgfmt.exe -DGETTEXT_MSGMERGE_EXECUTABLE=C:/msys64/mingw64/bin/msgmerge.exe || exit /b 1
+          cmake --build build --config Release -- /maxcpucount /verbosity:minimal /nologo || exit /b 1
+          cd build && cpack -G ZIP -C Release || exit /b 1
+
+      # An empty mmexini.db3 beside the program keeps its settings in its own folder,
+      # away from an installed Money Manager Ex.
+      - name: Make it portable
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem build -Filter *.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath out
+          $app = Get-ChildItem out -Directory | Select-Object -First 1
+          New-Item -ItemType File (Join-Path $app.FullName 'mmexini.db3') -Force | Out-Null
+          if (-not (Test-Path (Join-Path $app.FullName 'bin/mmex.exe'))) { throw 'mmex.exe is missing' }
+          Get-ChildItem (Join-Path $app.FullName 'bin') | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmex-gold-portable-x64
+          path: out
+          if-no-files-found: error
+          retention-days: 90
