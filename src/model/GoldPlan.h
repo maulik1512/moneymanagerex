@@ -57,9 +57,13 @@ struct GoldPlan
     int64  m_from_account_id = -1; // the usual account to pay from; optional
 
     static auto find_all() -> std::vector<GoldPlan>;
+    // fill the plan of an account; return false if the account is not a plan
+    static bool find(int64 account_id, GoldPlan& plan);
+    static bool is_plan(int64 account_id);
     static auto instalment_category() -> int64;
     static auto bonus_category() -> int64;
     static auto purchase_category() -> int64;
+    static auto digital_category() -> int64;
     static auto payee(const wxString& name) -> int64;
 
     bool save() const;

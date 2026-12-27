@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8" />
@@ -45,6 +45,7 @@
                 <TMPL_VAR ACCOUNTS_3>
                 <TMPL_VAR ACCOUNTS_4>
                 <TMPL_VAR ACCOUNTS_5>
+                <TMPL_VAR ACCOUNTS_GOLD>
                 <!--Currency-->
                 <TMPL_VAR CURRENCY_RATES>
             </td>

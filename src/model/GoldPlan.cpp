@@ -84,6 +84,7 @@ static int64 category_id(const wxString& name)
 int64 GoldPlan::instalment_category() { return category_id("Instalment"); }
 int64 GoldPlan::bonus_category()      { return category_id("Jeweller's Bonus"); }
 int64 GoldPlan::purchase_category()   { return category_id("Jewellery Purchase"); }
+int64 GoldPlan::digital_category()    { return category_id("Digital Gold"); }
 
 int64 GoldPlan::payee(const wxString& name)
 {
@@ -93,6 +94,25 @@ int64 GoldPlan::payee(const wxString& name)
     PayeeData payee_d = PayeeData();
     payee_d.m_name = name;
     return PayeeModel::instance().add_data_n(payee_d) ? payee_d.m_id : int64(-1);
+}
+
+bool GoldPlan::find(int64 account_id, GoldPlan& plan)
+{
+    if (account_id <= 0)
+        return false;
+    const wxString value = InfoModel::instance().getRaw(key_of(account_id), "");
+    GoldPlan found;
+    found.m_account_id = account_id;
+    if (value.empty() || !found.account_n() || !plan_from_json(value, found))
+        return false;
+    plan = found;
+    return true;
+}
+
+bool GoldPlan::is_plan(int64 account_id)
+{
+    GoldPlan plan;
+    return find(account_id, plan);
 }
 
 // Plans whose account was deleted are left out.

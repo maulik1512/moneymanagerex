@@ -33,6 +33,7 @@ Copyright (C) 2026 Klaus Wich
 
 #include "DashboardPanel.h"
 #include "DashboardWidget.h"
+#include "GoldPanel.h"
 #include "SchedPanel.h"
 #include "app/mmFrame.h"
 
@@ -154,6 +155,13 @@ void DashboardPanel::insertDataIntoTemplate()
     htmlWidgetStocks stocks_widget;
     htmlWidgetAccounts account_stats;
 
+    // Jewellery & Gold
+    htmlWidgetGold gold_widget;
+    m_htmlText_mLabel["ACCOUNTS_GOLD"] = gold_widget.getHTMLText(account_stats);
+    tAccountBalance += gold_widget.get_plans();
+    tReconciled     += gold_widget.get_plans_reconciled();
+    tBalance        += gold_widget.get_digital() + gold_widget.get_jewellery();
+
     int accountCount = 0;
     wxString AccountsInfo;
     bool isAccount = false;
@@ -194,7 +202,8 @@ void DashboardPanel::insertDataIntoTemplate()
 
             htmlWidgetAssets assets;
             m_htmlText_mLabel[AccountsInfo] = assets.getHTMLText();
-            tBalance += AssetModel::instance().find_all_balance();
+            // jewellery is counted already
+            tBalance += AssetModel::instance().find_all_balance() - gold_widget.get_jewellery();
             account_stats.displayAccounts(tBalance, tReconciled, mmNavigatorItem::TYPE_ID_ASSET);
         }
         navinfo = mmNavigatorList::instance().getNextActiveEntry(navinfo);
@@ -208,7 +217,7 @@ void DashboardPanel::insertDataIntoTemplate()
         tBalance + tAccountBalance,
         PrefModel::instance().getShowReconciledInHomePage() ? tReconciled : tAccountBalance,
         AssetModel::instance().find_all_balance(),
-        stocks_widget.get_total()
+        stocks_widget.get_total() + gold_widget.get_digital()
     );
 
     //
@@ -294,6 +303,9 @@ void DashboardPanel::onNewWindow(wxWebViewEvent& evt)
     else if (uri.StartsWith("stock:", &sData)) {
         cmdInt = mmNavigatorItem::TYPE_ID_INVESTMENT;
     }
+    else if (uri.StartsWith("gold:", &sData)) {
+        cmdInt = GoldPanel::GOTO_ID;
+    }
 
     if (cmdInt > -1) {
         wxCommandEvent event(wxEVT_COMMAND_MENU_SELECTED, MENU_GOTOACCOUNT);
@@ -327,7 +339,7 @@ void DashboardPanel::onLinkClicked(wxWebViewEvent& event)
     const wxString type[] = { "TOP_CATEGORIES", "INVEST", "ACCOUNTS_INFO"
         ,"CARD_ACCOUNTS_INFO" ,"CASH_ACCOUNTS_INFO", "LOAN_ACCOUNTS_INFO"
         , "TERM_ACCOUNTS_INFO", "ASSETS", "SHARE_ACCOUNTS_INFO"
-        , "CURRENCY_RATES", "BILLS_AND_DEPOSITS" };
+        , "CURRENCY_RATES", "BILLS_AND_DEPOSITS", "GOLD_ACCOUNTS" };
 
     for (const auto& entry : type) {
         if (name != entry) continue;

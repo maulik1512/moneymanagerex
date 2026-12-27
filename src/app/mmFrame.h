@@ -37,6 +37,8 @@ Copyright (C) 2025, 2026 Klaus Wich
 #include "model/PrefModel.h"
 #include "model/Journal.h"
 
+enum class GoldAction;
+
 class BudgetPanel;
 class CommitCallbackHook;
 class DashboardPanel;
@@ -150,7 +152,7 @@ public:
         MENU_ONLINE_UPD_CURRENCY_RATE,
         MENU_ACCOUNT_REALLOCATE,
         MENU_DIAGNOSTICS,
-        MENU_GOLD_PLANS,
+        MENU_GOLD,
 
         //magic munber needed to fix [bugs:#408]
         ID_NAVTREECTRL = MENU_ONLINE_UPD_CURRENCY_RATE + 233,
@@ -283,6 +285,11 @@ public:
     void menuPrintingEnable(bool enable);
 
     void RefreshNavigationTree();
+    // Jewellery & Gold
+    // ask the user and save, then refresh the navigator and the page
+    void runGoldAction(GoldAction action, int64 id);
+    void openGoldPage(int64 page);
+
     void SetNavTreeSelection(wxTreeItemId id);
     wxTreeItemId GetNavTreeSelection() const;
 
@@ -317,6 +324,12 @@ private:
         const std::vector<int64> &group_ids = std::vector<int64>{}
     );
     void createStocksAccountPage(int64 accountID);
+    void createGoldPage(int64 page);
+    void refreshAfterGold();
+    void showGoldPopupMenu(int64 page, const wxPoint& pt);
+    wxTreeItemId addNavTreeGold(const wxTreeItemId& root);
+    wxTreeItemId findNavTreeItem(const wxTreeItemId& parent, int type, int64 id);
+    bool selectNavTreeData(int type, int64 id);
 
 private:
     void createBillsDeposits();
@@ -407,7 +420,7 @@ private:
     void OnQuit(wxCommandEvent& event);
     void OnBillsDeposits(wxCommandEvent& event);
     void OnAssets(wxCommandEvent& event);
-    void OnGoldPlans(wxCommandEvent& event);
+    void OnGold(wxCommandEvent& event);
     void OnThemeManager(wxCommandEvent&);
     void OnGotoAccount(wxCommandEvent& event);
     //void OnGotoStocksAccount(wxCommandEvent& WXUNUSED(event));

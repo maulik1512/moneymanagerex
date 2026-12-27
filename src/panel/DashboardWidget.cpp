@@ -32,12 +32,15 @@ Copyright (C) 2025, 2026 Klaus Wich
 #include "model/CategoryModel.h"
 #include "model/CurrencyHistoryModel.h"
 #include "model/CurrencyModel.h"
+#include "model/Gold.h"
+#include "model/GoldPlan.h"
 #include "model/PayeeModel.h"
 #include "model/PrefModel.h"
 #include "model/SettingModel.h"
 #include "model/StockHistoryModel.h"
 #include "model/StockModel.h"
 
+#include "GoldPanel.h"
 #include "SchedPanel.h"
 
 #include "pref/DashboardPref.h"
@@ -105,7 +108,7 @@ const wxString htmlWidgetStocks::getHTMLText()
     double cash_bal;
 
     for (const auto& account_d : account_a) {
-        if (!account_d.is_open())
+        if (!account_d.is_open() || DigitalGold::is_gold(account_d.m_id))
             continue;
 
         double conv_rate = CurrencyHistoryModel::instance().get_id_date_rate(
@@ -768,6 +771,8 @@ const wxString htmlWidgetAccounts::displayAccounts(
         AccountModel::WHERE_STATUS(OP_NE, AccountStatus(AccountStatus::e_closed)),
         TableClause::ORDERBY(AccountCol::NAME_ACCOUNTNAME)
     )) {
+        if (GoldPlan::is_plan(account_d.m_id) || DigitalGold::is_gold(account_d.m_id))
+            continue;
         const CurrencyData* currency_p = AccountModel::instance().get_data_currency_p(
             account_d
         );
@@ -819,6 +824,86 @@ const wxString htmlWidgetAccounts::displayAccounts(
 
 htmlWidgetAccounts::~htmlWidgetAccounts()
 {
+}
+
+// Jewellery & Gold
+const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
+{
+    const bool only_today = PrefModel::instance().getIgnoreFutureTransactionsHomePage();
+    wxString body;
+    auto add_row = [&body](const wxString& link, const wxString& name, const wxString& detail, double value) {
+        wxString text = name;
+        text.Replace("&", "&amp;");
+        text.Replace("<", "&lt;");
+        body += wxString::Format("<tr><td nowrap><a href='%s' oncontextmenu='return false;' target='_blank'>%s</a></td>",
+            link, text
+        );
+        body += "<td class='text-right' nowrap>" + detail + "</td>";
+        body += wxString::Format("<td class='money' sorttable_customkey='%f' colspan='2' nowrap>%s</td></tr>\n",
+            value, CurrencyModel::instance().toCurrency(value)
+        );
+    };
+
+    for (const GoldPlan& plan : GoldPlan::find_all()) {
+        const AccountData account_d = *plan.account_n();
+        if (account_d.is_closed())
+            continue;
+        const double rate = CurrencyHistoryModel::instance().get_id_date_rate(
+            account_d.m_currency_id
+        );
+        const auto stats = accounts.account_stats(account_d.m_id);
+        const double balance = (account_d.m_open_balance + stats.second) * rate;
+        m_plans            += balance;
+        m_plans_reconciled += (account_d.m_open_balance + stats.first) * rate;
+        add_row("acct:" + account_d.m_id.ToString(), account_d.m_name,
+            wxString::Format(_t("%d of %d instalments"), plan.state().paid, plan.m_months), balance
+        );
+    }
+
+    for (const DigitalGold& gold : DigitalGold::find_all()) {
+        const AccountData account_d = *gold.account_n();
+        if (account_d.is_closed())
+            continue;
+        const double rate = CurrencyHistoryModel::instance().get_id_date_rate(
+            account_d.m_currency_id
+        );
+        const double cash = only_today
+            ? AccountModel::instance().get_data_balance_to_date(account_d, mmDate::today())
+            : AccountModel::instance().get_data_balance(account_d);
+        const double value = (gold.value() + cash) * rate;
+        m_digital += value;
+        add_row("stock:" + account_d.m_id.ToString(), account_d.m_name,
+            wxString::Format("%.4f g", gold.grams()), value
+        );
+    }
+
+    int count = 0;
+    for (const AssetData& asset_d : GoldPiece::find_all()) {
+        m_jewellery += AssetModel::instance().get_data_value(asset_d).second;
+        if (!GoldPiece::find(asset_d.m_id).is_out())
+            ++count;
+    }
+    if (count > 0)
+        add_row(wxString::Format("gold:%d", static_cast<int>(GoldPanel::PAGE_JEWELLERY)),
+            _t("Jewellery"),
+            wxString::Format(wxPLURAL("%d item", "%d items", count), count), m_jewellery
+        );
+
+    if (body.empty())
+        return "";
+
+    const wxString id = "GOLD_ACCOUNTS";
+    wxString output = "<div class=\"shadow\"><table class='sortable table'>\n"
+        "<col style='width:45%'><col style='width:22%'><col style='width:33%'>\n<thead><tr><th nowrap>";
+    output += _t("Jewellery &amp; Gold") + "</th><th></th><th class='text-right'>" + _t("Value Today") + "</th>\n";
+    output += "<th nowrap class='text-right sorttable_nosort'><a id='" + id +
+        "_label' onclick=\"toggleTable('" + id + "'); \" href='#" + id +
+        "' oncontextmenu='return false;'>[-]</a></th>\n</tr></thead>\n<tbody id='" + id + "'>\n";
+    output += body;
+    output += "</tbody><tfoot><tr class='total'><td>" + _t("Total:") + "</td><td></td><td class='money' colspan='2'>" +
+        CurrencyModel::instance().toCurrency(m_plans + m_digital + m_jewellery) +
+        "</td></tr></tfoot></table></div>\n";
+    return output;
 }
 
 // Currency exchange rates

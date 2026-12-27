@@ -43,10 +43,12 @@
 #include "util/_simple.h"
 
 #include "model/_all.h"
+#include "model/GoldPlan.h"
 #include "model/PrefModel.h"
 #include "model/Journal.h"
 
 #include "manager/DateRangeManager.h"
+#include "dialog/GoldDialog.h"
 #include "dialog/SplitDialog.h"
 #include "dialog/AttachmentDialog.h"
 #include "dialog/SchedDialog.h"
@@ -249,6 +251,7 @@ void JournalPanel::createControls()
     w_header_credit = new wxGauge(this, wxID_ANY, 100, wxDefaultPosition, wxSize(100,-1));
     sizerHInfo->Add(w_header_credit, g_flagsH);
     sizerVHeader->Add(sizerHInfo, g_flagsBorder1V);
+    createPlanControls(sizerV);
 
     wxBoxSizer* sizerHCtrl = new wxBoxSizer(wxHORIZONTAL);
     w_range_btn = new wxButton(this, ID_DATE_RANGE_BUTTON);
@@ -1020,8 +1023,67 @@ void JournalPanel::filterList()
 
 // -- methods
 
+// The terms and the actions of a gold savings plan, above its entries.
+void JournalPanel::createPlanControls(wxSizer* sizer)
+{
+    w_plan_sizer = new wxBoxSizer(wxVERTICAL);
+    w_plan_text = new wxStaticText(this, wxID_STATIC, "");
+    w_plan_sizer->Add(w_plan_text, 0, wxLEFT | wxRIGHT | wxTOP, 10);
+    wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
+    w_plan_sizer->Add(btn_sizer, 0, wxLEFT | wxRIGHT | wxTOP, 10);
+
+    const std::vector<std::pair<GoldAction, wxString>> action_a = {
+        { GoldAction::PLAN_PAY,   _tu("Pay Instalment…") },
+        { GoldAction::PLAN_BONUS, _tu("Add Bonus…") },
+        { GoldAction::PLAN_BUY,   _tu("Buy Jewellery…") },
+        { GoldAction::PLAN_EDIT,  _tu("Edit Plan…") },
+    };
+    for (const auto& item : action_a) {
+        wxButton* btn = new wxButton(this, wxID_ANY, item.second);
+        const GoldAction action = item.first;
+        btn->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) {
+            w_frame->runGoldAction(action, m_account_id);
+        });
+        btn_sizer->Add(btn, 0, wxRIGHT, 5);
+    }
+    sizer->Add(w_plan_sizer, 0, wxEXPAND);
+    w_plan_sizer->ShowItems(false);
+}
+
+void JournalPanel::updatePlanControls()
+{
+    GoldPlan plan;
+    const bool is_plan = isAccount() && GoldPlan::find(m_account_id, plan);
+    const bool is_open = is_plan && plan.account_n()->is_open();
+    w_plan_sizer->ShowItems(is_open);
+    if (!is_open)
+        return;
+
+    const GoldPlan::State s = plan.state();
+    auto money = [this](double value) {
+        return AccountModel::instance().value_number_currency(*m_account_n, value);
+    };
+    wxString text = wxString::Format(_t("Instalments: %d of %d"), s.paid, plan.m_months);
+    text << "     " << wxString::Format(_t("Paid in: %s"), money(s.paid_in));
+    if (plan.m_bonus > 0 || s.bonus_in > 0)
+        text << "     " << wxString::Format(_t("Bonus added: %s of %s"),
+            money(s.bonus_in), money(plan.m_bonus)
+        );
+    if (s.complete)
+        text << "     " << _t("All instalments are paid");
+    else
+        text << "     " << wxString::Format(_t("Next due: %s"),
+            mmGetDateForDisplay(s.next_due.isoDate())
+        );
+    text << "     " << wxString::Format(_t("Last instalment: %s"),
+        mmGetDateForDisplay(plan.due_date(plan.m_months - 1).isoDate())
+    );
+    w_plan_text->SetLabelText(text);
+}
+
 void JournalPanel::updateHeader()
 {
+    updatePlanControls();
     w_header_text->SetLabelText(getPanelTitle());
     w_header_credit->Hide();
     if (m_account_n) {

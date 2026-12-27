@@ -148,6 +148,9 @@ private:
     wxStaticText*         w_header_sortOrder = nullptr;
     wxGauge*              w_header_credit    = nullptr;
     wxStaticText*         w_header_balance   = nullptr;
+    // shown only for a gold savings plan
+    wxBoxSizer*           w_plan_sizer       = nullptr;
+    wxStaticText*         w_plan_text        = nullptr;
     wxStaticText*         w_info_text        = nullptr;
     wxStaticText*         w_mini_text        = nullptr;
 
@@ -207,6 +210,8 @@ private:
     void filterList();
 
     void updateHeader();
+    void createPlanControls(wxSizer* sizer);
+    void updatePlanControls();
     void updateFilter();
     void updateFilterTooltip();
     void updateScheduledToolTip();

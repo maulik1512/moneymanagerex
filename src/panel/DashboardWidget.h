@@ -118,6 +118,28 @@ public:
 
     const wxString displayAccounts(double& tBalance, double& tReconciled, int type);
     void get_account_stats();
+    // {reconciled, balance} of the transactions of an account
+    auto account_stats(int64 account_id) -> std::pair<double, double> {
+        return accountStats_[account_id];
+    }
+};
+
+// Gold savings plans, digital gold, and jewellery.
+// They are left out of the other lists of accounts.
+class htmlWidgetGold
+{
+private:
+    double m_plans = 0.0;
+    double m_plans_reconciled = 0.0;
+    double m_digital = 0.0;
+    double m_jewellery = 0.0;
+
+public:
+    const wxString getHTMLText(htmlWidgetAccounts& accounts);
+    double get_plans() const { return m_plans; }
+    double get_plans_reconciled() const { return m_plans_reconciled; }
+    double get_digital() const { return m_digital; }
+    double get_jewellery() const { return m_jewellery; }
 };
 
 class htmlWidgetCurrency

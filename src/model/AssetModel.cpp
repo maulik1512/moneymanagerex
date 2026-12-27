@@ -21,6 +21,7 @@
 #include "AssetModel.h"
 #include "TrxLinkModel.h"
 #include "CurrencyHistoryModel.h"
+#include "Gold.h"
 
 // -- static
 
@@ -227,6 +228,7 @@ const std::pair<double, double> AssetModel::get_data_value_date(
         balance = {asset_d.m_value, asset_d.m_value};
         apply_change(balance.second, asset_d.m_start_date, date);
     }
+    GoldPiece::apply_value(asset_d, date, balance);
     return balance;
 }
 

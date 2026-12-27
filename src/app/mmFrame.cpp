@@ -47,10 +47,13 @@
 #include "db/dbupgrade.h"
 #include "db/dbwrapper.h"
 #include "model/_all.h"
+#include "model/Gold.h"
+#include "model/GoldPlan.h"
 
 #include "panel/AssetPanel.h"
 #include "panel/BudgetPanel.h"
 #include "panel/DashboardPanel.h"
+#include "panel/GoldPanel.h"
 #include "panel/HelpPanel.h"
 #include "panel/JournalList.h"
 #include "panel/JournalPanel.h"
@@ -73,7 +76,7 @@
 #include "dialog/BudgetYearDialog.h"
 #include "dialog/CurrencyChoiceDialog.h"
 #include "dialog/DiagnosticsDialog.h"
-#include "dialog/GoldPlanDialog.h"
+
 #include "dialog/MergeCategoryDialog.h"
 #include "dialog/MergePayeeDialog.h"
 #include "dialog/MergeTagDialog.h"
@@ -196,7 +199,7 @@ EVT_MENU(MENU_DB_DEBUG,                        mmFrame::OnDebugDB)
 EVT_MENU(MENU_DB_COOKIE_RESET,                 mmFrame::OnCookieReset)
 
 EVT_MENU(MENU_ASSETS,                          mmFrame::OnAssets)
-EVT_MENU(MENU_GOLD_PLANS,                      mmFrame::OnGoldPlans)
+EVT_MENU(MENU_GOLD,                            mmFrame::OnGold)
 EVT_MENU(MENU_CURRENCY,                        mmFrame::OnCurrency)
 EVT_MENU(MENU_RATES,                           mmFrame::OnRates)
 EVT_MENU(MENU_TRANSACTIONREPORT,               mmFrame::OnTransactionReport)
@@ -798,7 +801,7 @@ void mmFrame::menuEnableItems(bool enable)
     menuBar_->FindItem(MENU_BILLSDEPOSITS)->Enable(enable);
     menuBar_->FindItem(MENU_CURRENCY)->Enable(enable);
     menuBar_->FindItem(MENU_ASSETS)->Enable(enable);
-    menuBar_->FindItem(MENU_GOLD_PLANS)->Enable(enable);
+    menuBar_->FindItem(MENU_GOLD)->Enable(enable);
     menuBar_->FindItem(MENU_BUDGETSETUPDIALOG)->Enable(enable);
     menuBar_->FindItem(MENU_TRANSACTIONREPORT)->Enable(enable);
     menuBar_->FindItem(MENU_REFRESH_WEBAPP)->Enable(enable && mmWebApp::isEnabled());
@@ -935,8 +938,19 @@ void mmFrame::DoRecreateNavTreeControl(bool home_page)
     wxTreeItemId grm;
     wxTreeItemId trash;
 
+    wxTreeItemId goldSection;
+
     mmNavigatorItem* navinfo = mmNavigatorList::instance().getFirstActiveEntry();
     while (navinfo) {
+        // Jewellery & Gold comes after the accounts
+        if (!goldSection && (
+            navinfo->type == mmNavigatorItem::NAV_ENTRY_BUDGET_PLANNER ||
+            navinfo->type == mmNavigatorItem::NAV_ENTRY_TRANSACTION_REPORT ||
+            navinfo->type == mmNavigatorItem::NAV_ENTRY_REPORTS ||
+            navinfo->type == mmNavigatorItem::NAV_ENTRY_GRM
+        ))
+            goldSection = addNavTreeGold(root);
+
         wxString tname = navinfo->navTyp < mmNavigatorItem::NAV_ENTRY_size ? wxGetTranslation(navinfo->name) : navinfo->name;
         switch (navinfo->type) {
             case mmNavigatorItem::NAV_ENTRY_DASHBOARD:
@@ -1016,6 +1030,14 @@ void mmFrame::DoRecreateNavTreeControl(bool home_page)
         // get next:
         navinfo = mmNavigatorList::instance().getNextActiveEntry(navinfo);
     }
+    if (!goldSection)
+        goldSection = addNavTreeGold(root);
+    const wxTreeItemId goldPlans = findNavTreeItem(
+        goldSection, mmTreeItemData::GOLD, GoldPanel::PAGE_PLANS
+    );
+    const wxTreeItemId goldDigital = findNavTreeItem(
+        goldSection, mmTreeItemData::GOLD, GoldPanel::PAGE_DIGITAL
+    );
 
     ///////////////////////////////////////////////////////////////////
 
@@ -1058,6 +1080,15 @@ void mmFrame::DoRecreateNavTreeControl(bool home_page)
                 account_d.is_open()
             ) {
                 accountItem = addNavTreeItem(favorites, account_d.m_name, accountImg, mmTreeItemData::CHECKING, account_d.m_id);
+            }
+
+            if (GoldPlan::is_plan(account_d.m_id)) {
+                addNavTreeItem(goldPlans, account_d.m_name, accountImg, mmTreeItemData::CHECKING, account_d.m_id);
+                continue;
+            }
+            if (DigitalGold::is_gold(account_d.m_id)) {
+                addNavTreeItem(goldDigital, account_d.m_name, accountImg, mmTreeItemData::GOLD, account_d.m_id);
+                continue;
             }
 
             if (account_type > mmNavigatorItem::NAV_ENTRY_HELP){
@@ -1422,6 +1453,9 @@ void mmFrame::navTreeSelection(wxTreeItemId selectedItem)
     case mmTreeItemData::ASSETS:
         return OnAssets(e);
 
+    case mmTreeItemData::GOLD:
+        return createGoldPage(iData->getId());
+
     case mmTreeItemData::BILLS:
         return OnBillsDeposits(e);
     case mmTreeItemData::FILTER:
@@ -1718,6 +1752,8 @@ void mmFrame::showTreePopupMenu(const wxTreeItemId& id, const wxPoint& pt)
     case mmTreeItemData::HELP_PAGE_STOCKS:
         acct_id = -1;
         break;
+    case mmTreeItemData::GOLD:
+        return showGoldPopupMenu(iData->getId(), pt);
     case mmTreeItemData::INVESTMENT: {
         acct_id = iData->getId();
         const AccountData* account_n = AccountModel::instance().get_idN_data_n(acct_id);
@@ -2139,8 +2175,8 @@ void mmFrame::createMenu()
         , _t("&Assets"), _t("Assets"));
     menuTools->Append(menuItemAssets);
 
-    menuTools->Append(new wxMenuItem(menuTools, MENU_GOLD_PLANS
-        , _tu("&Gold Savings Plans…"), _t("Gold Savings Plans")));
+    menuTools->Append(new wxMenuItem(menuTools, MENU_GOLD
+        , _t("&Jewellery && Gold"), _t("Jewellery & Gold")));
 
     menuTools->AppendSeparator();
 
@@ -3212,6 +3248,9 @@ void mmFrame::refreshPanelData()
     case mmID_ASSETS:
         wxDynamicCast(panelCurrent_, AssetPanel)->refreshList();
         break;
+    case mmID_GOLD:
+        dynamic_cast<GoldPanel*>(panelCurrent_)->refreshList();
+        break;
     case mmID_BILLS:
         wxDynamicCast(panelCurrent_, SchedPanel)->refreshList();
         break;
@@ -3862,6 +3901,9 @@ void mmFrame::createCheckingPage(int64 checking_id, const std::vector<int64> &gr
 
 void mmFrame::createStocksAccountPage(int64 account_id)
 {
+    if (DigitalGold::is_gold(account_id))
+        return createGoldPage(account_id);
+
     StringBuffer json_buffer;
     Writer<StringBuffer> json_writer(json_buffer);
 
@@ -3942,20 +3984,171 @@ void mmFrame::OnGotoAccount(wxCommandEvent& event)
             OnAssets(event);
             break;
 
+        case GoldPanel::GOTO_ID:
+            {
+                wxLongLong_t page = GoldPanel::PAGE_ALL;
+                event.GetString().ToLongLong(&page);
+                openGoldPage(int64(page));
+            }
+            break;
+
         default:
             wxLogDebug("OnGotoAccount: unknown event %d", cmdInt);
     }
 }
 
-void mmFrame::OnGoldPlans(wxCommandEvent& WXUNUSED(event))
+// -- Jewellery & Gold
+
+void mmFrame::OnGold(wxCommandEvent& WXUNUSED(event))
 {
-    GoldPlanDialog dlg(this);
-    dlg.ShowModal();
-    if (dlg.is_changed()) {
-        activeReport_ = false;
-        RefreshNavigationTree();
-        refreshPanelData();
+    openGoldPage(GoldPanel::PAGE_ALL);
+}
+
+wxTreeItemId mmFrame::addNavTreeGold(const wxTreeItemId& root)
+{
+    wxTreeItemId section = addNavTreeSection(root,
+        GoldPanel::page_name(GoldPanel::PAGE_ALL),
+        mmImage::img::ASSET_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_ALL
+    );
+    addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_PLANS),
+        mmImage::img::TERMACCOUNT_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_PLANS
+    );
+    addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_DIGITAL),
+        mmImage::img::STOCK_ACC_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_DIGITAL
+    );
+    addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_JEWELLERY),
+        mmImage::img::ASSET_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_JEWELLERY
+    );
+    return section;
+}
+
+wxTreeItemId mmFrame::findNavTreeItem(const wxTreeItemId& parent, int type, int64 id)
+{
+    if (!parent.IsOk())
+        return wxTreeItemId();
+    wxTreeItemIdValue cookie;
+    wxTreeItemId child = m_nav_tree_ctrl->GetFirstChild(parent, cookie);
+    while (child.IsOk()) {
+        const mmTreeItemData* data_n = dynamic_cast<mmTreeItemData*>(
+            m_nav_tree_ctrl->GetItemData(child)
+        );
+        if (data_n && data_n->getType() == type && data_n->getId() == id)
+            return child;
+        wxTreeItemId found = findNavTreeItem(child, type, id);
+        if (found.IsOk())
+            return found;
+        child = m_nav_tree_ctrl->GetNextChild(parent, cookie);
     }
+    return wxTreeItemId();
+}
+
+// Select an item without opening its page.
+bool mmFrame::selectNavTreeData(int type, int64 id)
+{
+    const wxTreeItemId item = findNavTreeItem(m_nav_tree_ctrl->GetRootItem(), type, id);
+    if (!item.IsOk())
+        return false;
+    m_nav_tree_ctrl->SetEvtHandlerEnabled(false);
+    m_nav_tree_ctrl->EnsureVisible(item);
+    m_nav_tree_ctrl->SelectItem(item);
+    m_nav_tree_ctrl->SetEvtHandlerEnabled(true);
+    selectedItemData_ = dynamic_cast<mmTreeItemData*>(m_nav_tree_ctrl->GetItemData(item));
+    return true;
+}
+
+void mmFrame::createGoldPage(int64 page)
+{
+    if (panelCurrent_ && panelCurrent_->GetId() == mmID_GOLD) {
+        dynamic_cast<GoldPanel*>(panelCurrent_)->showPage(page);
+    }
+    else {
+        DoWindowsFreezeThaw(homePanel_);
+        wxSizer* sizer = cleanupHomePanel();
+        panelCurrent_ = new GoldPanel(this, homePanel_, mmID_GOLD, page);
+        sizer->Add(panelCurrent_, 1, wxGROW | wxALL, 1);
+        homePanel_->Layout();
+        DoWindowsFreezeThaw(homePanel_);
+    }
+    menuPrintingEnable(true);
+}
+
+void mmFrame::openGoldPage(int64 page)
+{
+    // the current page may be the sender: do not delete it yet
+    CallAfter([this, page]() {
+        if (!m_db)
+            return;
+        activeReport_ = false;
+        gotoAccountID_ = -1;
+        selectNavTreeData(mmTreeItemData::GOLD, page);
+        createGoldPage(page);
+    });
+}
+
+void mmFrame::runGoldAction(GoldAction action, int64 id)
+{
+    CallAfter([this, action, id]() {
+        if (m_db && run_gold_action(this, action, id))
+            refreshAfterGold();
+    });
+}
+
+void mmFrame::refreshAfterGold()
+{
+    // the items are created again: keep what is selected
+    int type = -1;
+    int64 id = -1;
+    const wxTreeItemId selection = m_nav_tree_ctrl->GetSelection();
+    if (selection.IsOk()) {
+        const mmTreeItemData* data_n = dynamic_cast<mmTreeItemData*>(
+            m_nav_tree_ctrl->GetItemData(selection)
+        );
+        if (data_n) {
+            type = data_n->getType();
+            id = data_n->getId();
+        }
+    }
+    selectedItemData_ = nullptr;
+    DoRecreateNavTreeControl();
+    selectNavTreeData(type, id);
+
+    if (panelCurrent_ && panelCurrent_->GetId() == mmID_CHECKING &&
+        type == mmTreeItemData::CHECKING && id >= 1
+    )
+        createCheckingPage(id);
+    else
+        refreshPanelData();
+}
+
+void mmFrame::showGoldPopupMenu(int64 page, const wxPoint& pt)
+{
+    wxMenu menu;
+    if (page > 0) {
+        // these menu commands use the selected account
+        menu.Append(MENU_TREEPOPUP_LAUNCHWEBSITE, _t("&Launch Account Website"));
+        menu.Append(MENU_TREEPOPUP_ACCOUNTATTACHMENTS, _tu("&Attachment Manager…"));
+        menu.AppendSeparator();
+        menu.Append(MENU_TREEPOPUP_EDIT, _tu("&Edit Account…"));
+        menu.Append(MENU_TREEPOPUP_DELETE, _tu("&Delete Account…"));
+        const AccountData* account_n = AccountModel::instance().get_idN_data_n(page);
+        menu.Enable(MENU_TREEPOPUP_LAUNCHWEBSITE, account_n && !account_n->m_website.IsEmpty());
+        PopupMenu(&menu, pt);
+        return;
+    }
+
+    std::vector<std::pair<GoldAction, wxString>> item_a;
+    if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_PLANS)
+        item_a.push_back({ GoldAction::PLAN_NEW, _tu("New Gold &Plan…") });
+    if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_DIGITAL)
+        item_a.push_back({ GoldAction::DIGITAL_NEW, _tu("New &Digital Gold…") });
+    if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_JEWELLERY)
+        item_a.push_back({ GoldAction::PIECE_NEW, _tu("Add &Jewellery…") });
+    item_a.push_back({ GoldAction::RATE, _tu("Gold &Rate…") });
+    for (size_t i = 0; i < item_a.size(); ++i)
+        menu.Append(static_cast<int>(i) + 1, item_a[i].second);
+    const int i = GetPopupMenuSelectionFromUser(menu, pt);
+    if (i >= 1 && i <= static_cast<int>(item_a.size()))
+        runGoldAction(item_a[i - 1].first, -1);
 }
 
 void mmFrame::OnAssets(wxCommandEvent& /*event*/)
@@ -4024,7 +4217,8 @@ void mmFrame::OnRates(wxCommandEvent& WXUNUSED(event))
         std::map<wxString, double> symbols;
         for (const auto& stock_d : stock_a) {
             const wxString symbol = stock_d.m_symbol.Upper();
-            if (symbol.IsEmpty()) continue;
+            // the user enters the gold rate
+            if (symbol.IsEmpty() || symbol == GoldRate::SYMBOL) continue;
             symbols[symbol] = stock_d.m_current_price;
         }
 

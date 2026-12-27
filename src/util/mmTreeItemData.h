@@ -46,6 +46,7 @@ public:
         FILTER,
         FILTER_REPORT,
         MENU_REPORT,
+        GOLD,       // id: GoldPanel::PAGE, or a digital gold account
         DO_NOTHING
     };
 

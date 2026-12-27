@@ -154,4 +154,6 @@ enum id
     MENU_TRANSACTIONS_DEL,
     MENU_FAVORITES,
     mmID_MAX,
+    // The toolbar settings contain ids: do not change the ids above.
+    mmID_GOLD = mmID_MAX + 20000,
 };

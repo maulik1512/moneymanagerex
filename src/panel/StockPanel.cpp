@@ -29,6 +29,7 @@
 #include "util/mmSplitterWindow.h"
 #include "util/_simple.h"
 #include "model/_all.h"
+#include "model/Gold.h"
 
 #include "dialog/StockDialog.h"
 #include "dialog/TrxShareDialog.h"
@@ -605,7 +606,8 @@ bool StockPanel::onlineQuoteRefresh(wxString& msg)
     );
     for (const auto& stock_d : stock_a) {
         const wxString symbol = stock_d.m_symbol.Upper();
-        if (symbol.IsEmpty()) continue;
+        // the user enters the gold rate
+        if (symbol.IsEmpty() || symbol == GoldRate::SYMBOL) continue;
         symbols[symbol] = stock_d.m_purchase_value;
     }
 
@@ -630,6 +632,7 @@ bool StockPanel::onlineQuoteRefresh(wxString& msg)
             stock_d.m_symbol.Upper()
         );
         if (it == stocks_data.end()) {
+            if (stock_d.m_symbol == GoldRate::SYMBOL) continue;
             nonYahooSymbols[stock_d.m_symbol.Upper()] = 0;
             continue;
         }

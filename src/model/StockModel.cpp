@@ -20,6 +20,7 @@
 
 #include "StockModel.h"
 
+#include "Gold.h"
 #include "StockHistoryModel.h"
 #include "TrxLinkModel.h"
 #include "TrxShareModel.h"
@@ -71,7 +72,8 @@ bool StockModel::purge_id(int64 stock_id)
     ok = ok && AttachmentModel::instance().purge_ref_all(s_ref_type, stock_id);
     ok = ok && unsafe_remove_id(stock_id);
 
-    if (find_count(
+    // the gold rate is also the value of jewellery
+    if (symbol != GoldRate::SYMBOL && find_count(
         StockCol::WHERE_SYMBOL(OP_EQ, symbol)
     ) == 0) {
         ok = ok && StockHistoryModel::instance().purge_symbol_all(symbol);
@@ -172,8 +174,10 @@ double StockModel::calculate_account_balance(const AccountData& account_d, const
             next_date = prev_date; //next_price = prev_price;
         }
         // if previous and next date is still not found, skip this stock
-        if (!prev_date.has_value() || prev_date.value() < stock_d.m_purchase_date ||
-            !next_date.has_value() || next_date.value() < stock_d.m_purchase_date
+        // (the gold rate is also entered before there is any gold in the account)
+        const bool is_gold = (stock_d.m_symbol == GoldRate::SYMBOL);
+        if (!prev_date.has_value() || (!is_gold && prev_date.value() < stock_d.m_purchase_date) ||
+            !next_date.has_value() || (!is_gold && next_date.value() < stock_d.m_purchase_date)
         ) {
             continue;
         }

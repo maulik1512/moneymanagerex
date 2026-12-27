@@ -22,6 +22,8 @@
 #include "StockList.h"
 #include "StockPanel.h"
 
+#include <algorithm>
+
 #include "base/_constants.h"
 #include "util/mmImage.h"
 #include "util/mmSingleChoice.h"
@@ -30,6 +32,7 @@
 #include "util/_simple.h"
 
 #include "model/_all.h"
+#include "model/Gold.h"
 
 #include "dialog/StockDialog.h"
 #include "dialog/TrxShareDialog.h"
@@ -553,6 +556,16 @@ int StockList::initVirtualListControl(int64 trx_id)
                 StockCol::WHERE_STOCKNAME(OP_LK, w_panel->m_name_filter_value)
             );
         }
+    }
+
+    // digital gold has its own page
+    if (w_panel->m_account_id == -1) {
+        m_stock_a.erase(
+            std::remove_if(m_stock_a.begin(), m_stock_a.end(), [](const StockData& stock_d) {
+                return stock_d.m_symbol == GoldRate::SYMBOL;
+            }),
+            m_stock_a.end()
+        );
     }
 
     // The portfolio view shows one row per stock investment (LOT), so the
