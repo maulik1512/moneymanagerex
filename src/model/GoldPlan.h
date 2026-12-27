@@ -1,0 +1,75 @@
+/*******************************************************
+ Copyright (C) 2026 maulik1512
+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with this program; if not, write to the Free Software
+ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ ********************************************************/
+
+#pragma once
+
+#include "base/_defs.h"
+#include "base/mmDate.h"
+#include "AccountModel.h"
+
+// GoldPlan is a jeweller's monthly gold savings plan (e.g., pay 9 months and
+// the jeweller adds one more instalment).
+//
+// The plan itself is an ordinary Term account:
+//   opening date    = date of the first instalment
+//   opening balance = instalments paid before the plan was added to MMEX
+//   transfer in     = instalment
+//   deposit with category "Gold Savings:Jeweller's Bonus" = bonus
+//   withdrawal      = money used for jewellery
+// Only the terms, which have no place in the account, are stored separately,
+// in INFOTABLE_V1 (key GOLD_PLAN_<account id>). There is no schema change, and
+// the official MMEX opens the database as usual.
+// The state is always calculated from the transactions; it is never stored.
+
+struct GoldPlan
+{
+    struct State
+    {
+        double paid_in  = 0.0;  // instalments, without the bonus
+        double bonus_in = 0.0;
+        double balance  = 0.0;
+        int    paid     = 0;    // number of complete instalments
+        bool   complete = false;
+        mmDate next_due = mmDate::invalid(); // valid only if not complete
+    };
+
+    static const int MAX_MONTHS = 120;
+
+    int64  m_account_id      = -1;
+    double m_monthly         = 0.0;
+    int    m_months          = 0;
+    double m_bonus           = 0.0;
+    int64  m_from_account_id = -1; // the usual account to pay from; optional
+
+    static auto find_all() -> std::vector<GoldPlan>;
+    static auto instalment_category() -> int64;
+    static auto bonus_category() -> int64;
+    static auto purchase_category() -> int64;
+    static auto payee(const wxString& name) -> int64;
+
+    bool save() const;
+    auto account_n() const -> const AccountData*;
+    auto state() const -> State;
+    // the due date of an instalment (0 is the first)
+    auto due_date(int instalment) const -> mmDate;
+
+    // the monthly entry in Scheduled Transactions, or -1
+    auto schedule_id() const -> int64;
+    // create, update, or remove the monthly entry, to agree with the state
+    bool sync_schedule(bool remind) const;
+};

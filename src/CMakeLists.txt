@@ -279,6 +279,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     model/FieldModel.h
     model/FieldValueModel.cpp
     model/FieldValueModel.h
+    model/GoldPlan.cpp
+    model/GoldPlan.h
     model/InfoModel.cpp
     model/InfoModel.h
     model/Journal.cpp
@@ -395,6 +397,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     dialog/FieldDialog.h
     dialog/FieldValueDialog.cpp
     dialog/FieldValueDialog.h
+    dialog/GoldPlanDialog.cpp
+    dialog/GoldPlanDialog.h
     dialog/IconManagerDialog.cpp
     dialog/IconManagerDialog.h
     dialog/MergeCategoryDialog.cpp

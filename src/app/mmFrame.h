@@ -150,6 +150,7 @@ public:
         MENU_ONLINE_UPD_CURRENCY_RATE,
         MENU_ACCOUNT_REALLOCATE,
         MENU_DIAGNOSTICS,
+        MENU_GOLD_PLANS,
 
         //magic munber needed to fix [bugs:#408]
         ID_NAVTREECTRL = MENU_ONLINE_UPD_CURRENCY_RATE + 233,
@@ -406,6 +407,7 @@ private:
     void OnQuit(wxCommandEvent& event);
     void OnBillsDeposits(wxCommandEvent& event);
     void OnAssets(wxCommandEvent& event);
+    void OnGoldPlans(wxCommandEvent& event);
     void OnThemeManager(wxCommandEvent&);
     void OnGotoAccount(wxCommandEvent& event);
     //void OnGotoStocksAccount(wxCommandEvent& WXUNUSED(event));

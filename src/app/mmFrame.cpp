@@ -73,6 +73,7 @@
 #include "dialog/BudgetYearDialog.h"
 #include "dialog/CurrencyChoiceDialog.h"
 #include "dialog/DiagnosticsDialog.h"
+#include "dialog/GoldPlanDialog.h"
 #include "dialog/MergeCategoryDialog.h"
 #include "dialog/MergePayeeDialog.h"
 #include "dialog/MergeTagDialog.h"
@@ -195,6 +196,7 @@ EVT_MENU(MENU_DB_DEBUG,                        mmFrame::OnDebugDB)
 EVT_MENU(MENU_DB_COOKIE_RESET,                 mmFrame::OnCookieReset)
 
 EVT_MENU(MENU_ASSETS,                          mmFrame::OnAssets)
+EVT_MENU(MENU_GOLD_PLANS,                      mmFrame::OnGoldPlans)
 EVT_MENU(MENU_CURRENCY,                        mmFrame::OnCurrency)
 EVT_MENU(MENU_RATES,                           mmFrame::OnRates)
 EVT_MENU(MENU_TRANSACTIONREPORT,               mmFrame::OnTransactionReport)
@@ -796,6 +798,7 @@ void mmFrame::menuEnableItems(bool enable)
     menuBar_->FindItem(MENU_BILLSDEPOSITS)->Enable(enable);
     menuBar_->FindItem(MENU_CURRENCY)->Enable(enable);
     menuBar_->FindItem(MENU_ASSETS)->Enable(enable);
+    menuBar_->FindItem(MENU_GOLD_PLANS)->Enable(enable);
     menuBar_->FindItem(MENU_BUDGETSETUPDIALOG)->Enable(enable);
     menuBar_->FindItem(MENU_TRANSACTIONREPORT)->Enable(enable);
     menuBar_->FindItem(MENU_REFRESH_WEBAPP)->Enable(enable && mmWebApp::isEnabled());
@@ -2135,6 +2138,9 @@ void mmFrame::createMenu()
     wxMenuItem* menuItemAssets = new wxMenuItem(menuTools, MENU_ASSETS
         , _t("&Assets"), _t("Assets"));
     menuTools->Append(menuItemAssets);
+
+    menuTools->Append(new wxMenuItem(menuTools, MENU_GOLD_PLANS
+        , _tu("&Gold Savings Plans…"), _t("Gold Savings Plans")));
 
     menuTools->AppendSeparator();
 
@@ -3938,6 +3944,17 @@ void mmFrame::OnGotoAccount(wxCommandEvent& event)
 
         default:
             wxLogDebug("OnGotoAccount: unknown event %d", cmdInt);
+    }
+}
+
+void mmFrame::OnGoldPlans(wxCommandEvent& WXUNUSED(event))
+{
+    GoldPlanDialog dlg(this);
+    dlg.ShowModal();
+    if (dlg.is_changed()) {
+        activeReport_ = false;
+        RefreshNavigationTree();
+        refreshPanelData();
     }
 }
 
