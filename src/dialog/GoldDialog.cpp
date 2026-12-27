@@ -144,7 +144,7 @@ static void add_fixed(
 static mmTextCtrl* add_amount(wxWindow* win, wxSizer* sizer, const CurrencyData* currency_n, double value)
 {
     mmTextCtrl* text = new mmTextCtrl(win, wxID_ANY, "",
-        wxDefaultPosition, wxSize(180, -1), wxALIGN_RIGHT | wxTE_PROCESS_ENTER, currency_n
+        wxDefaultPosition, win->FromDIP(wxSize(180, -1)), wxALIGN_RIGHT | wxTE_PROCESS_ENTER, currency_n
     );
     if (value != 0.0)
         text->SetValue(value, currency_n);
@@ -155,7 +155,7 @@ static mmTextCtrl* add_amount(wxWindow* win, wxSizer* sizer, const CurrencyData*
 static mmTextCtrl* add_number(wxWindow* win, wxSizer* sizer, double value, int precision)
 {
     mmTextCtrl* text = new mmTextCtrl(win, wxID_ANY, "",
-        wxDefaultPosition, wxSize(180, -1), wxALIGN_RIGHT | wxTE_PROCESS_ENTER
+        wxDefaultPosition, win->FromDIP(wxSize(180, -1)), wxALIGN_RIGHT | wxTE_PROCESS_ENTER
     );
     text->SetAltPrecision(precision);
     if (value != 0.0)
@@ -182,7 +182,7 @@ static wxTextCtrl* add_notes(const Box& box, const wxString& value = "")
     add_label(box.panel, box.grid, _t("Notes"));
     box.grid->AddSpacer(0);
     wxTextCtrl* text = new wxTextCtrl(box.frame, wxID_ANY, value,
-        wxDefaultPosition, wxSize(220, 90), wxTE_MULTILINE
+        wxDefaultPosition, box.frame->FromDIP(wxSize(220, 90)), wxTE_MULTILINE
     );
     box.sizer->Add(text, 1, wxGROW | wxLEFT | wxRIGHT | wxBOTTOM, 10);
     return text;
@@ -920,7 +920,7 @@ static wxComboBox* add_combo(
     wxWindow* win, wxSizer* sizer, const wxString& value, const wxArrayString& text_a
 ) {
     wxComboBox* combo = new wxComboBox(win, wxID_ANY, value,
-        wxDefaultPosition, wxSize(180, -1), text_a
+        wxDefaultPosition, win->FromDIP(wxSize(180, -1)), text_a
     );
     sizer->Add(combo, g_flagsExpand);
     return combo;
@@ -943,7 +943,7 @@ static wxStaticText* add_result(
 ) {
     add_label(win, sizer, text, is_bold);
     wxStaticText* label = new wxStaticText(win, wxID_STATIC, "-",
-        wxDefaultPosition, wxSize(180, -1), wxALIGN_RIGHT | wxST_NO_AUTORESIZE
+        wxDefaultPosition, win->FromDIP(wxSize(180, -1)), wxALIGN_RIGHT | wxST_NO_AUTORESIZE
     );
     if (is_bold)
         label->SetFont(win->GetFont().Bold());
@@ -951,11 +951,25 @@ static wxStaticText* add_result(
     return label;
 }
 
+static void set_result(wxStaticText* label, const wxString& text)
+{
+    label->SetLabelText(text);
+    // a long text makes the dialog wider, it is not cut off
+    const int width = label->GetTextExtent(text).x + label->FromDIP(4);
+    if (width > label->GetMinSize().x) {
+        label->SetMinSize(wxSize(width, -1));
+        label->InvalidateBestSize();
+        wxWindow* dlg = wxGetTopLevelParent(label);
+        if (dlg && dlg->GetSizer())
+            dlg->GetSizer()->SetSizeHints(dlg);
+    }
+}
+
 static void show_result(wxStaticText* label, bool is_known, double value)
 {
     if (label)
-        label->SetLabelText(is_known
-            ? CurrencyModel::instance().toCurrency(value) : wxString("-")
+        set_result(label, is_known
+            ? wxString(CurrencyModel::instance().toCurrency(value)) : wxString("-")
         );
 }
 
@@ -1270,7 +1284,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     if (m_mode == MODE_MINT) {
         add_label(panel, grid, _t("Digital Gold"));
         w_gold_choice = add_digital(panel, grid, m_gold_id_a, id);
-        w_gold_choice->SetMinSize(wxSize(180, -1));
+        w_gold_choice->SetMinSize(FromDIP(wxSize(180, -1)));
         add_label(panel, grid, _t("Digital Gold Used (Grams)"), true);
         w_grams_text = add_grams(panel, grid, 0.0);
         mmToolTip(w_grams_text, _t("These grams leave the digital gold at their average cost"));
@@ -1306,13 +1320,13 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
                     pay.w_choice->SetSelection(static_cast<int>(pay.w_choice->GetCount()) - 1);
             }
             grid->Add(pay.w_choice, g_flagsExpand);
-            pay.w_choice->SetMinSize(wxSize(180, -1));
+            pay.w_choice->SetMinSize(FromDIP(wxSize(180, -1)));
             pay.w_text = add_amount(panel, grid, currency_n, 0.0);
         }
         for (int i = PAY_ACCOUNT; i < PAY_SIZE; ++i) {
             Pay& pay = m_pay_a[i];
             pay.w_choice = add_from(panel, grid, pay.id_a, -1, -1, currency_n->m_id, _t("No Account"));
-            pay.w_choice->SetMinSize(wxSize(180, -1));
+            pay.w_choice->SetMinSize(FromDIP(wxSize(180, -1)));
             pay.w_text = add_amount(panel, grid, currency_n, 0.0);
         }
     }
@@ -1440,7 +1454,7 @@ void GoldPieceDialog::updateBill()
 
     const double rate = GoldRate::today();
     if (piece.pure_grams() > 0 && rate <= 0)
-        w_value_label->SetLabelText(_t("No gold rate yet"));
+        set_result(w_value_label, _t("No gold rate yet"));
     else
         show_result(w_value_label, piece.pure_grams() > 0 || b.stones > 0,
             piece.gold_value(rate) + piece.stone_value()

@@ -875,7 +875,10 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         const double value = (gold.value() + cash) * rate;
         m_digital += value;
         add_row("stock:" + account_d.m_id.ToString(), account_d.m_name,
-            CurrencyModel::instance().toString(gold.grams(), nullptr, 4) + " g", value
+            gold.grams() < 0.00005
+                ? wxString("")
+                : wxString(CurrencyModel::instance().toString(gold.grams(), nullptr, 3) + " g"),
+            value
         );
     }
 

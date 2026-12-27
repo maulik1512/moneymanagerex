@@ -18,12 +18,14 @@
 
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "base/_defs.h"
 #include "base/_types.h"
 #include "_PanelBase.h"
 #include "GoldList.h"
+#include "GoldTotals.h"
 #include "dialog/GoldDialog.h"
 #include "model/Gold.h"
 
@@ -50,7 +52,6 @@ private:
         int   icon   = 0;       // GoldList::ICON
         bool  is_dim = false;   // not owned any more
         std::vector<Cell> cell_a;   // the columns after the icon
-        wxString mini;          // shown beside the buttons
         wxString info;          // shown below the buttons
     };
     // What can be done on a page: a button, and an item of the popup menu.
@@ -69,14 +70,13 @@ private:
     std::vector<Row> m_row_a;
     std::vector<Command> m_command_a;
     wxString m_tip;
+    std::unique_ptr<GoldTotals> m_totals;
 
     mmFrame*      w_frame    = nullptr;
     GoldList*     w_list     = nullptr;
     wxStaticText* w_title    = nullptr;
     wxButton*     w_rate_btn = nullptr;
-    wxStaticText* w_total    = nullptr;
     wxPanel*      w_bottom   = nullptr;
-    wxStaticText* w_mini     = nullptr;
     wxStaticText* w_info     = nullptr;
 
 public:
@@ -101,6 +101,10 @@ private:
     void loadDigital();
     void loadEntries();
     void loadJewellery();
+    // a weight of zero is left out
+    void showGoldTotals(
+        double value, double cost, double gain, double weight, double pure = 0.0
+    );
     static auto jewellery_info(const AssetData& asset_d, const GoldPiece& piece) -> wxString;
 
     auto row(long item) const -> const Row*;

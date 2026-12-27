@@ -25,6 +25,7 @@ Copyright (C) 2025 Klaus Wich
 #include "base/_defs.h"
 #include <wx/tglbtn.h>
 #include <map>
+#include <memory>
 
 #include "base/_constants.h"
 
@@ -32,6 +33,7 @@ Copyright (C) 2025 Klaus Wich
 #include "model/Journal.h"
 #include "_PanelBase.h"
 #include "JournalList.h"
+#include "GoldTotals.h"
 
 class TrxFilterDialog;
 class mmFrame;
@@ -149,8 +151,7 @@ private:
     wxGauge*              w_header_credit    = nullptr;
     wxStaticText*         w_header_balance   = nullptr;
     // shown only for a gold savings plan
-    wxBoxSizer*           w_plan_sizer       = nullptr;
-    wxStaticText*         w_plan_text        = nullptr;
+    std::unique_ptr<GoldTotals> m_plan_totals;
     wxGauge*              w_plan_gauge       = nullptr;
     std::vector<wxButton*> w_plan_btn_a;
     wxStaticText*         w_info_text        = nullptr;

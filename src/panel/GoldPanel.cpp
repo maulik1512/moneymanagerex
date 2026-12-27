@@ -38,7 +38,10 @@ static wxString money(double value)
 
 static wxString grams(double value)
 {
-    return CurrencyModel::instance().toString(value, nullptr, 4) + " g";
+    // nothing is shown for no weight
+    return (std::abs(value) < 0.00005)
+        ? wxString("")
+        : wxString(CurrencyModel::instance().toString(value, nullptr, 3) + " g");
 }
 
 static wxString show_date(const mmDate& date)
@@ -172,37 +175,32 @@ void GoldPanel::createControls()
     wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
     this->SetSizer(main_sizer);
 
-    // Header
-    wxPanel* header_panel = new wxPanel(this, wxID_ANY,
-        wxDefaultPosition, wxDefaultSize, wxNO_BORDER | wxTAB_TRAVERSAL
-    );
-    main_sizer->Add(header_panel, g_flagsBorder1V);
-    wxBoxSizer* header_sizer = new wxBoxSizer(wxVERTICAL);
-    header_panel->SetSizer(header_sizer);
-
-    w_title = new wxStaticText(header_panel, wxID_STATIC, "");
+    // Header: the title, the gold rate and the totals have the same left edge
+    // and the same space between them.
+    const int gap = FromDIP(10);
+    const wxSizerFlags flags = wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, gap);
+    w_title = new wxStaticText(this, wxID_STATIC, "");
     w_title->SetFont(this->GetFont().Larger().Bold());
-    header_sizer->Add(w_title, g_flagsBorder1V);
+    main_sizer->Add(w_title, flags);
 
-    wxBoxSizer* rate_sizer = new wxBoxSizer(wxHORIZONTAL);
-    header_sizer->Add(rate_sizer);
-    w_rate_btn = new wxButton(header_panel, wxID_ANY, _t("Gold Rate"));
+    w_rate_btn = new wxButton(this, wxID_ANY, _t("Gold Rate"));
     w_rate_btn->SetBitmap(mmImage::bitmapBundle(mmImage::png::CURRATES, mmImage::bitmapButtonSize));
-    w_rate_btn->SetMinSize(wxSize(150, -1));
+    w_rate_btn->SetBitmapMargins(FromDIP(6), FromDIP(2));
     mmToolTip(w_rate_btn,
         _t("Today's 24K rate. Jewellery and digital gold are valued with it. Click to change it.")
     );
     w_rate_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         w_frame->runGoldAction(GoldAction::RATE, -1);
     });
-    rate_sizer->Add(w_rate_btn, g_flagsBorder1H);
+    main_sizer->Add(w_rate_btn, flags);
 
-    w_total = new wxStaticText(header_panel, wxID_STATIC, "");
-    header_sizer->Add(w_total, g_flagsBorder1V);
+    m_totals = std::make_unique<GoldTotals>(this);
+    main_sizer->Add(m_totals->sizer(), wxSizerFlags(flags).Expand());
+    main_sizer->AddSpacer(FromDIP(6));
 
     // List
     mmSplitterWindow* splitter = new mmSplitterWindow(this, wxID_ANY,
-        wxDefaultPosition, wxSize(200, 200),
+        wxDefaultPosition, FromDIP(wxSize(200, 280)),
         wxSP_3DBORDER | wxSP_3DSASH | wxNO_BORDER,
         mmImage::themeMetaColour(mmImage::COLOR_LISTPANEL)
     );
@@ -223,7 +221,8 @@ void GoldPanel::createControls()
         wxDefaultPosition, wxDefaultSize, wxNO_BORDER | wxTAB_TRAVERSAL
     );
     splitter->SplitHorizontally(w_list, w_bottom);
-    splitter->SetMinimumPaneSize(100);
+    // the details may have several lines
+    splitter->SetMinimumPaneSize(FromDIP(130));
     splitter->SetSashGravity(1.0);
     main_sizer->Add(splitter, g_flagsExpandBorder1);
 
@@ -240,9 +239,6 @@ void GoldPanel::createControls()
         m_command_a[i].btn = btn;
     }
 
-    // Infobar-mini
-    w_mini = new wxStaticText(w_bottom, wxID_STATIC, "");
-    button_sizer->Add(w_mini, 1, wxGROW | wxTOP | wxLEFT, 5);
 
     // Infobar
     w_info = new wxStaticText(w_bottom, wxID_STATIC, "",
@@ -275,9 +271,9 @@ void GoldPanel::refreshList()
 
     w_title->SetLabelText(page_name(m_page));
     const double rate = GoldRate::today();
-    w_rate_btn->SetLabelText((rate > 0)
-        ? wxString::Format(_t("24K Gold: %s per gram"), money(rate))
-        : _t("Set Gold Rate")
+    set_button_label(w_rate_btn, (rate > 0)
+        ? wxString::Format(_t("24K Gold: %s / g"), money(rate))
+        : wxString(_t("Set Gold Rate"))
     );
     w_list->doRefreshItems(select_id);
     this->Layout();
@@ -295,7 +291,7 @@ void GoldPanel::loadAll()
             { wxString::Format("%d", count), static_cast<double>(count) },
             { money(put_in), put_in }, { money(value), value },
             { money(gain), gain }
-        }, "", "" });
+        }, "" });
         total_in    += put_in;
         total_value += value;
         total_gain  += gain;
@@ -341,16 +337,17 @@ void GoldPanel::loadAll()
     }
     add(PAGE_JEWELLERY, count, put_in, value, gain);
 
-    w_total->SetLabelText(wxString::Format(
-        _t("Total: %s, Put In: %s, Gain/Loss: %s"),
-        money(total_value), money(total_in), money(total_gain)
-    ));
+    m_totals->show({
+        { _t("Value Today"), money(total_value) },
+        { _t("Put In"), money(total_in) },
+        { _t("Gain/Loss"), money(total_gain) }
+    });
 }
 
 void GoldPanel::loadPlans()
 {
     const mmDate today = mmDate::today();
-    double total = 0.0;
+    double total = 0.0, total_in = 0.0, total_bonus = 0.0;
     for (const GoldPlan& plan : GoldPlan::find_all()) {
         const AccountData account_d = *plan.account_n();
         const GoldPlan::State s = plan.state();
@@ -368,16 +365,23 @@ void GoldPanel::loadPlans()
             status = _t("Bonus to Be Added");
         else
             status = _t("Ready to Use");
-        if (!is_closed)
-            total += s.balance;
+        if (!is_closed) {
+            total       += s.balance;
+            total_in    += s.paid_in;
+            total_bonus += s.bonus_in;
+        }
 
         const bool has_due = !s.complete && !is_closed;
         const mmDate last_date = plan.due_date(plan.m_months - 1);
-        const wxString mini = is_closed ? wxString("") : " " + wxString::Format(
-            _t("Left to Pay: %s, Bonus of the Plan: %s"),
-            cash(std::max(plan.m_monthly * plan.m_months - s.paid_in, 0.0)).text,
-            cash(plan.m_bonus).text
-        );
+        wxString info;
+        if (!is_closed)
+            info = wxString::Format(
+                _t("Left to Pay: %s, Bonus of the Plan: %s"),
+                cash(std::max(plan.m_monthly * plan.m_months - s.paid_in, 0.0)).text,
+                cash(plan.m_bonus).text
+            );
+        if (!account_d.m_notes.empty())
+            info += (info.empty() ? "" : "\n") + account_d.m_notes;
         const int icon = is_closed ? GoldList::ICON_CLOSED : GoldList::ICON_PLAN;
         m_row_a.push_back({ account_d.m_id, icon, is_closed, {
             { account_d.m_name }, { account_d.m_held_at }, cash(plan.m_monthly),
@@ -385,9 +389,13 @@ void GoldPanel::loadPlans()
             { has_due ? show_date(s.next_due) : wxString(""), has_due ? date_number(s.next_due) : 0.0 },
             { show_date(last_date), date_number(last_date) },
             cash(s.paid_in), cash(s.bonus_in), cash(s.balance), { status }
-        }, mini, account_d.m_notes });
+        }, info });
     }
-    w_total->SetLabelText(wxString::Format(_t("Total: %s"), money(total)));
+    m_totals->show({
+        { _t("Balance"), money(total) },
+        { _t("Paid In"), money(total_in) },
+        { _t("Bonus Added"), money(total_bonus) }
+    });
 }
 
 void GoldPanel::loadDigital()
@@ -402,17 +410,31 @@ void GoldPanel::loadDigital()
             { account_d.m_name }, { account_d.m_held_at }, { grams(held), held },
             { money(average), average }, { money(cost), cost }, { money(value), value },
             { money(value - cost), value - cost }
-        }, "", account_d.m_notes });
+        }, account_d.m_notes });
         if (account_d.is_closed())
             continue;
         total_grams += held;
         total_cost  += cost;
         total_value += value;
     }
-    w_total->SetLabelText(wxString::Format(
-        _t("Total: %s, Cost: %s, Gain/Loss: %s, Gold: %s"),
-        money(total_value), money(total_cost), money(total_value - total_cost), grams(total_grams)
-    ));
+    showGoldTotals(total_value, total_cost, total_value - total_cost, total_grams);
+}
+
+void GoldPanel::showGoldTotals(
+    double value, double cost, double gain, double weight, double pure
+) {
+    std::vector<GoldTotals::Item> item_a = {
+        { _t("Value Today"), money(value) },
+        { _t("Cost"), money(cost) },
+        { _t("Gain/Loss"), money(gain) }
+    };
+    const wxString weight_text = grams(weight);
+    const wxString pure_text = grams(pure);
+    if (!weight_text.empty())
+        item_a.push_back({ _t("Gold Weight"), weight_text });
+    if (!pure_text.empty())
+        item_a.push_back({ _t("Pure Gold (24K)"), pure_text });
+    m_totals->show(item_a);
 }
 
 void GoldPanel::loadEntries()
@@ -420,7 +442,7 @@ void GoldPanel::loadEntries()
     DigitalGold gold;
     gold.m_account_id = m_page;
     if (!gold.account_n()) {
-        w_total->SetLabelText("");
+        m_totals->show({});
         return;
     }
     for (const DigitalGold::Entry& entry : gold.entries()) {
@@ -438,14 +460,11 @@ void GoldPanel::loadEntries()
             { money(entry.price), entry.price }, { money(trx_d.m_amount), trx_d.m_amount },
             { is_inside ? wxString("") : AccountModel::instance().get_id_name(trx_d.m_account_id) },
             { trx_d.m_notes }
-        }, "", trx_d.m_notes });
+        }, trx_d.m_notes });
     }
 
     const double cost = gold.cost(), value = gold.value();
-    w_total->SetLabelText(wxString::Format(
-        _t("Total: %s, Cost: %s, Gain/Loss: %s, Gold: %s"),
-        money(value), money(cost), money(value - cost), grams(gold.grams())
-    ));
+    showGoldTotals(value, cost, value - cost, gold.grams());
 }
 
 // The bill of a piece, how it was paid, and its value today.
@@ -528,7 +547,8 @@ wxString GoldPanel::jewellery_info(const AssetData& asset_d, const GoldPiece& pi
 
 void GoldPanel::loadJewellery()
 {
-    double total_cost = 0.0, total_value = 0.0, total_gain = 0.0, total_pure = 0.0;
+    double total_cost = 0.0, total_value = 0.0, total_gain = 0.0;
+    double total_grams = 0.0, total_pure = 0.0;
     const double rate = GoldRate::today();
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
@@ -557,18 +577,16 @@ void GoldPanel::loadJewellery()
             { has_gold ? money(gold) : wxString(""), gold },
             { stones > 0 ? money(stones) : wxString(""), stones },
             { piece.m_shop }, { piece.m_owner }
-        }, "", jewellery_info(asset_d, piece) });
+        }, jewellery_info(asset_d, piece) });
         if (piece.is_out())
             continue;
         total_cost  += cost;
         total_value += value;
         total_gain  += gain;
+        total_grams += piece.m_weight;
         total_pure  += piece.pure_grams();
     }
-    w_total->SetLabelText(wxString::Format(
-        _t("Total: %s, Cost: %s, Gain/Loss: %s, Pure Gold (24K): %s"),
-        money(total_value), money(total_cost), money(total_gain), grams(total_pure)
-    ));
+    showGoldTotals(total_value, total_cost, total_gain, total_grams, total_pure);
 }
 
 void GoldPanel::sortList()
@@ -658,7 +676,7 @@ void GoldPanel::updateBottomPanel()
         command.btn->Enable(isEnabled(command));
 
     const Row* row_n = selected();
-    w_mini->SetLabelText(row_n ? row_n->mini : wxString(""));
+
     wxString info = row_n ? row_n->info : wxString("");
     if (info.empty())
         info = m_tip;
