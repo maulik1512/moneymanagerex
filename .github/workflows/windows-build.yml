@@ -112,10 +112,14 @@ jobs:
           $setup = @(Get-ChildItem build -File -Filter 'mmex-*.exe')
           if ($setup.Count -ne 1) { Stop-Build 'The setup .exe is missing' }
 
-          $files = @(Get-ChildItem build/_CPack_Packages/*/NSIS -Recurse -File)
-          if (-not ($files | Where-Object { $_.Name -eq 'mmex.exe' })) { Stop-Build 'mmex.exe is not in the installer' }
+          # look into the setup .exe itself
+          7z x -y "-o$env:RUNNER_TEMP\setup" $setup[0].FullName | Out-Null
+          $files = @(Get-ChildItem "$env:RUNNER_TEMP\setup" -Recurse -File -Force)
+          if (-not ($files | Where-Object { $_.Name -eq 'mmex.exe' })) {
+            Stop-Build ("mmex.exe is not in the installer; $($files.Count) files: " + (($files | Select-Object -First 20 -ExpandProperty FullName) -join ', '))
+          }
           if ($files | Where-Object { $_.Name -eq 'mmexini.db3' }) { Stop-Build 'mmexini.db3 is in the installer' }
-          $script = $files | Where-Object { $_.Name -eq 'project.nsi' } | Select-Object -First 1
+          $script = Get-ChildItem build -Recurse -File -Force -Filter project.nsi | Select-Object -First 1
           if (-not $script) { Stop-Build 'The script of the installer is missing' }
           if (Select-String -Path $script.FullName -Pattern 'APPDATA|mmexini' -Quiet) { Stop-Build 'The installer touches the settings of the user' }
 
