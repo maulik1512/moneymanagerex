@@ -18,10 +18,12 @@
 
 #pragma once
 
-#include <wx/listctrl.h>
-#include <wx/wrapsizer.h>
+#include <vector>
 
+#include "base/_defs.h"
+#include "base/_types.h"
 #include "_PanelBase.h"
+#include "GoldList.h"
 #include "dialog/GoldDialog.h"
 
 class mmFrame;
@@ -29,6 +31,8 @@ class mmFrame;
 // The pages of "Jewellery & Gold" in the navigator.
 class GoldPanel : public PanelBase
 {
+    friend class GoldList;
+
 public:
     // Ids of the pages. An id > 0 is a digital gold account.
     enum PAGE { PAGE_ALL = -1, PAGE_PLANS = -2, PAGE_DIGITAL = -3, PAGE_JEWELLERY = -4 };
@@ -38,25 +42,41 @@ public:
     static auto page_name(int64 page) -> const wxString;
 
 private:
-    struct Column { wxString name; int width; bool is_number; };
-    struct Cell   { wxString text; double number = 0.0; };
-    struct Row    { int64 id = -1; bool is_dim = false; std::vector<Cell> cell_a; };
-    struct Button { wxButton* btn; GoldAction action; };
+    struct Cell { wxString text; double number = 0.0; };
+    struct Row
+    {
+        int64 id     = -1;
+        int   icon   = 0;       // GoldList::ICON
+        bool  is_dim = false;   // not owned any more
+        std::vector<Cell> cell_a;   // the columns after the icon
+        wxString mini;          // shown beside the buttons
+        wxString info;          // shown below the buttons
+    };
+    // What can be done on a page: a button, and an item of the popup menu.
+    struct Command
+    {
+        enum KIND { KIND_ACTION = 0, KIND_OPEN };
+        KIND       kind = KIND_ACTION;
+        GoldAction action = GoldAction::RATE;
+        wxString   button;
+        wxString   tip;
+        wxString   menu;
+        wxButton*  btn = nullptr;
+    };
 
-    mmFrame* w_frame = nullptr;
     int64 m_page = PAGE_ALL;
-    std::vector<Column> m_col_a;
     std::vector<Row> m_row_a;
-    int m_sort_col = -1;
-    bool m_sort_desc = false;
-    int64 m_select_id = -1;
+    std::vector<Command> m_command_a;
+    wxString m_tip;
 
-    wxStaticText* w_title   = nullptr;
-    wxStaticText* w_summary = nullptr;
-    wxStaticText* w_hint    = nullptr;
-    wxWrapSizer*  w_btn_sizer = nullptr;
-    wxListCtrl*   w_list    = nullptr;
-    std::vector<Button> m_btn_a;
+    mmFrame*      w_frame    = nullptr;
+    GoldList*     w_list     = nullptr;
+    wxStaticText* w_title    = nullptr;
+    wxButton*     w_rate_btn = nullptr;
+    wxStaticText* w_total    = nullptr;
+    wxPanel*      w_bottom   = nullptr;
+    wxStaticText* w_mini     = nullptr;
+    wxStaticText* w_info     = nullptr;
 
 public:
     GoldPanel(mmFrame* frame, wxWindow* parent_win, wxWindowID win_id, int64 page);
@@ -65,21 +85,30 @@ public:
     virtual auto buildPage() const -> wxString override;
     virtual void sortList() override;
 
-    int64 page() const { return m_page; }
+    // the page can be shown in this panel, because it has the same columns
+    bool canShow(int64 page) const { return page_layout(page) == page_layout(m_page); }
     void showPage(int64 page);
     void refreshList();
 
 private:
-    void addButtons();
-    void addButton(const wxString& label, GoldAction action, const wxString& tip = "");
+    static auto page_layout(int64 page) -> GoldList::LAYOUT;
+
+    void createControls();
+    void createCommands();
     void loadAll();
     void loadPlans();
     void loadDigital();
     void loadEntries();
     void loadJewellery();
-    void fillList();
-    void updateButtons();
+
+    auto row(long item) const -> const Row*;
     auto selected() const -> const Row*;
-    void run(GoldAction action);
-    void onActivated();
+    auto getItem(long item, int col_id) const -> wxString;
+    bool isEnabled(const Command& command) const;
+
+    void updateBottomPanel();
+    void showPopupMenu(wxWindow* win, const wxPoint& pos);
+    void runCommand(const Command& command);
+    void onListItemActivated();
+    bool deleteSelected();
 };

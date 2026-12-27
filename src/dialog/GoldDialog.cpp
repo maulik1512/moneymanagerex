@@ -96,9 +96,48 @@ static void save_failed(wxWindow* win)
     );
 }
 
-static void add_label(wxWindow* win, wxSizer* sizer, const wxString& text)
+// A titled box, with a column of labels and a column of fields.
+struct Box
 {
-    sizer->Add(new wxStaticText(win, wxID_STATIC, text), g_flagsH);
+    wxStaticBox*      frame = nullptr;
+    wxStaticBoxSizer* sizer = nullptr;
+    wxPanel*          panel = nullptr;  // the parent of the fields
+    wxFlexGridSizer*  grid  = nullptr;
+};
+
+static Box add_box(wxDialog* dlg, wxSizer* sizer, const wxString& title)
+{
+    Box box;
+    box.frame = new wxStaticBox(dlg, wxID_ANY, title);
+    box.sizer = new wxStaticBoxSizer(box.frame, wxVERTICAL);
+    sizer->Add(box.sizer, wxSizerFlags(g_flagsV).Expand());
+    box.panel = new wxPanel(box.frame, wxID_STATIC);
+    box.sizer->Add(box.panel, wxSizerFlags(g_flagsV).Expand());
+    box.grid = new wxFlexGridSizer(0, 2, 0, 0);
+    box.grid->AddGrowableCol(1, 1);
+    box.panel->SetSizer(box.grid);
+    return box;
+}
+
+// The labels of fields that must be filled are bold.
+static void add_label(
+    wxWindow* win, wxSizer* sizer, const wxString& text, bool is_needed = false
+) {
+    wxStaticText* label = new wxStaticText(win, wxID_STATIC, text);
+    if (is_needed)
+        label->SetFont(win->GetFont().Bold());
+    sizer->Add(label, g_flagsH);
+}
+
+// A field that cannot be changed.
+static void add_fixed(
+    wxWindow* win, wxSizer* sizer, const wxString& text, const wxString& value
+) {
+    add_label(win, sizer, text);
+    wxStaticText* label = new wxStaticText(win, wxID_STATIC, "");
+    label->SetFont(win->GetFont().Bold());
+    label->SetLabelText(value);
+    sizer->Add(label, g_flagsH);
 }
 
 static mmTextCtrl* add_amount(wxWindow* win, wxSizer* sizer, const CurrencyData* currency_n, double value)
@@ -129,13 +168,15 @@ static wxTextCtrl* add_text(wxWindow* win, wxSizer* sizer, const wxString& value
     return text;
 }
 
-static wxTextCtrl* add_notes(wxWindow* win, wxSizer* sizer, const wxString& value = "")
+// The notes are below the other fields of a box, over its whole width.
+static wxTextCtrl* add_notes(const Box& box, const wxString& value = "")
 {
-    add_label(win, sizer, _t("Notes"));
-    wxTextCtrl* text = new wxTextCtrl(win, wxID_ANY, value,
-        wxDefaultPosition, wxSize(260, 60), wxTE_MULTILINE
+    add_label(box.panel, box.grid, _t("Notes"));
+    box.grid->AddSpacer(0);
+    wxTextCtrl* text = new wxTextCtrl(box.frame, wxID_ANY, value,
+        wxDefaultPosition, wxSize(220, 90), wxTE_MULTILINE
     );
-    sizer->Add(text, g_flagsExpand);
+    box.sizer->Add(text, 1, wxGROW | wxLEFT | wxRIGHT | wxBOTTOM, 10);
     return text;
 }
 
@@ -273,20 +314,14 @@ static void finish_dialog(wxDialog* dlg)
     mmThemeAutoColour(dlg);
 }
 
-static wxFlexGridSizer* add_grid(wxDialog* dlg, const wxString& heading = "")
+// The boxes of a dialog are side by side, above its buttons.
+static wxSizer* add_box_row(wxDialog* dlg)
 {
     wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
     dlg->SetSizer(main_sizer);
-    if (!heading.empty()) {
-        wxStaticText* text = new wxStaticText(dlg, wxID_STATIC, "");
-        text->SetLabelText(heading);
-        text->SetFont(dlg->GetFont().Bold());
-        main_sizer->Add(text, 0, wxLEFT | wxRIGHT | wxTOP, 10);
-    }
-    wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 0, 0);
-    grid->AddGrowableCol(1, 1);
-    main_sizer->Add(grid, 0, wxEXPAND | wxALL, 5);
-    return grid;
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    main_sizer->Add(row_sizer, g_flagsV);
+    return row_sizer;
 }
 
 // -- GoldPlanEditDialog
@@ -340,62 +375,60 @@ void GoldPlanEditDialog::createControls()
     if (m_is_new)
         m_plan.m_months = 9;
 
-    wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
-    SetSizer(main_sizer);
-    wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 0, 0);
-    grid->AddGrowableCol(1, 1);
-    main_sizer->Add(grid, 0, wxEXPAND | wxALL, 5);
+    wxSizer* row_sizer = add_box_row(this);
+    const Box plan_box = add_box(this, row_sizer, _t("Plan Details"));
+    wxWindow* panel = plan_box.panel;
+    wxFlexGridSizer* grid = plan_box.grid;
 
-    add_label(this, grid, _t("Jeweller"));
-    w_jeweller_text = new wxTextCtrl(this, wxID_ANY, account_n ? account_n->m_held_at : wxString(""));
-    grid->Add(w_jeweller_text, g_flagsExpand);
+    add_label(panel, grid, _t("Jeweller"), true);
+    w_jeweller_text = add_text(panel, grid, account_n ? account_n->m_held_at : wxString(""));
+    mmToolTip(w_jeweller_text, _t("The jeweller who runs the plan"));
 
-    add_label(this, grid, _t("Plan Name"));
-    w_name_text = new wxTextCtrl(this, wxID_ANY, account_n ? account_n->m_name : wxString(""));
+    add_label(panel, grid, _t("Plan Name"));
+    w_name_text = add_text(panel, grid, account_n ? account_n->m_name : wxString(""));
     mmToolTip(w_name_text, _t("The plan is kept as an account with this name"));
-    grid->Add(w_name_text, g_flagsExpand);
 
-    add_label(this, grid, _t("Monthly Instalment"));
-    w_monthly_text = add_amount(this, grid, currency_n, m_plan.m_monthly);
+    add_label(panel, grid, _t("Monthly Instalment"), true);
+    w_monthly_text = add_amount(panel, grid, currency_n, m_plan.m_monthly);
 
-    add_label(this, grid, _t("Months You Pay"));
-    w_months_spin = new wxSpinCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+    add_label(panel, grid, _t("Months You Pay"));
+    w_months_spin = new wxSpinCtrl(panel, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
         wxSP_ARROW_KEYS, 1, GoldPlan::MAX_MONTHS, m_plan.m_months
     );
     grid->Add(w_months_spin, g_flagsExpand);
 
-    add_label(this, grid, _t("Jeweller's Bonus"));
-    w_bonus_text = add_amount(this, grid, currency_n, m_plan.m_bonus);
+    add_label(panel, grid, _t("Jeweller's Bonus"));
+    w_bonus_text = add_amount(panel, grid, currency_n, m_plan.m_bonus);
     mmToolTip(w_bonus_text,
         _t("What the jeweller adds at the end, often one more instalment. It counts only after you add it.")
     );
 
-    add_label(this, grid, _t("First Instalment Date"));
-    w_start_picker = new mmDatePicker(this, wxID_ANY);
+    add_label(panel, grid, _t("First Instalment Date"));
+    w_start_picker = new mmDatePicker(panel, wxID_ANY);
     grid->Add(w_start_picker->mmGetLayout(false));
     if (account_n) {
         mmDate start = account_n->m_open_date;
         w_start_picker->setValue(start.dateTime());
     }
 
-    add_label(this, grid, _t("Already Paid"));
-    w_already_text = add_amount(this, grid, currency_n, account_n ? account_n->m_open_balance : 0.0);
+    add_label(panel, grid, _t("Already Paid"));
+    w_already_text = add_amount(panel, grid, currency_n, account_n ? account_n->m_open_balance : 0.0);
     mmToolTip(w_already_text,
         _t("The total paid before you added this plan here. It is not taken from any account.")
     );
 
-    add_label(this, grid, _t("Pay From"));
-    w_from_choice = add_from(this, grid, m_from_id_a,
+    add_label(panel, grid, _t("Pay From"));
+    w_from_choice = add_from(panel, grid, m_from_id_a,
         m_plan.m_from_account_id, m_plan.m_account_id, currency_n->m_id
     );
 
-    w_remind_cb = new wxCheckBox(this, wxID_ANY,
+    w_remind_cb = new wxCheckBox(plan_box.frame, wxID_ANY,
         _t("Show instalments in Scheduled Transactions")
     );
     w_remind_cb->SetValue(m_is_new || m_plan.schedule_id() > 0);
-    main_sizer->Add(w_remind_cb, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
+    plan_box.sizer->Add(w_remind_cb, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
 
-    add_buttons(this, main_sizer);
+    add_buttons(this, GetSizer());
 
     // Most plans add one instalment: suggest it until the user types a bonus.
     m_bonus_typed = !m_is_new;
@@ -514,21 +547,26 @@ GoldPlanEntryDialog::GoldPlanEntryDialog(
 
     const AccountData account_d = *m_plan.account_n();
     const CurrencyData* currency_n = AccountModel::instance().get_data_currency_p(account_d);
-    wxFlexGridSizer* grid = add_grid(this, account_d.m_name);
+    const Box box = add_box(this, add_box_row(this),
+        m_is_bonus ? _t("Bonus Details") : _t("Instalment Details")
+    );
+    wxWindow* panel = box.panel;
+    wxFlexGridSizer* grid = box.grid;
 
-    w_date_picker = add_date(this, grid, _t("Date"));
-    add_label(this, grid, _t("Amount"));
-    w_amount_text = add_amount(this, grid, currency_n, m_is_bonus
+    add_fixed(panel, grid, _t("Plan Name"), account_d.m_name);
+    w_date_picker = add_date(panel, grid, _t("Date"));
+    add_label(panel, grid, _t("Amount"), true);
+    w_amount_text = add_amount(panel, grid, currency_n, m_is_bonus
         ? std::max(m_plan.m_bonus - m_state.bonus_in, 0.0)
         : m_plan.m_monthly
     );
     if (!m_is_bonus) {
-        add_label(this, grid, _t("Pay From"));
-        w_from_choice = add_from(this, grid, m_from_id_a,
+        add_label(panel, grid, _t("Pay From"));
+        w_from_choice = add_from(panel, grid, m_from_id_a,
             m_plan.m_from_account_id, m_plan.m_account_id, account_d.m_currency_id
         );
     }
-    w_notes_text = add_notes(this, grid);
+    w_notes_text = add_notes(box);
 
     add_buttons(this, GetSizer());
     Bind(wxEVT_BUTTON, &GoldPlanEntryDialog::onOk, this, wxID_OK);
@@ -627,19 +665,21 @@ DigitalGoldDialog::DigitalGoldDialog(wxWindow* parent_win)
 {
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
     wxDialog::Create(parent_win, wxID_ANY, _t("New Digital Gold"));
-    wxFlexGridSizer* grid = add_grid(this);
+    const Box box = add_box(this, add_box_row(this), _t("Digital Gold Details"));
+    wxWindow* panel = box.panel;
+    wxFlexGridSizer* grid = box.grid;
 
-    add_label(this, grid, _t("Bought From"));
-    w_provider_text = add_text(this, grid, "");
+    add_label(panel, grid, _t("Bought From"), true);
+    w_provider_text = add_text(panel, grid, "");
     mmToolTip(w_provider_text, _t("The app or company that keeps the gold for you"));
-    add_label(this, grid, _t("Account Name"));
-    w_name_text = add_text(this, grid, "");
-    w_date_picker = add_date(this, grid, _t("Start Date"));
+    add_label(panel, grid, _t("Account Name"));
+    w_name_text = add_text(panel, grid, "");
+    w_date_picker = add_date(panel, grid, _t("Start Date"));
     mmToolTip(w_date_picker, _t("The date of your first purchase, or an earlier date"));
-    add_label(this, grid, _t("Grams You Already Have"));
-    w_grams_text = add_grams(this, grid, 0.0);
-    add_label(this, grid, _t("Paid for Them"));
-    w_cost_text = add_amount(this, grid, CurrencyModel::instance().get_base_data_n(), 0.0);
+    add_label(panel, grid, _t("Grams You Already Have"));
+    w_grams_text = add_grams(panel, grid, 0.0);
+    add_label(panel, grid, _t("Paid for Them"));
+    w_cost_text = add_amount(panel, grid, CurrencyModel::instance().get_base_data_n(), 0.0);
     mmToolTip(w_cost_text, _t("The total paid, with GST. It is not taken from any account."));
 
     add_buttons(this, GetSizer());
@@ -769,22 +809,26 @@ DigitalGoldEntryDialog::DigitalGoldEntryDialog(
         m_is_sell ? _t("Sell Digital Gold") : _t("Buy Digital Gold")
     );
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
-    wxFlexGridSizer* grid = add_grid(this);
+    const Box box = add_box(this, add_box_row(this),
+        m_is_sell ? _t("Sale Details") : _t("Purchase Details")
+    );
+    wxWindow* panel = box.panel;
+    wxFlexGridSizer* grid = box.grid;
 
-    add_label(this, grid, _t("Digital Gold"));
-    w_gold_choice = add_digital(this, grid, m_gold_id_a, account_id);
-    w_date_picker = add_date(this, grid, _t("Date"));
-    add_label(this, grid, m_is_sell ? _t("Amount Received") : _t("Amount Paid"));
-    w_amount_text = add_amount(this, grid, currency_n, 0.0);
+    add_label(panel, grid, _t("Digital Gold"));
+    w_gold_choice = add_digital(panel, grid, m_gold_id_a, account_id);
+    w_date_picker = add_date(panel, grid, _t("Date"));
+    add_label(panel, grid, m_is_sell ? _t("Amount Received") : _t("Amount Paid"), true);
+    w_amount_text = add_amount(panel, grid, currency_n, 0.0);
     mmToolTip(w_amount_text, m_is_sell
         ? _t("What came to your account")
         : _t("The total, with GST")
     );
-    add_label(this, grid, _t("Grams"));
-    w_grams_text = add_grams(this, grid, 0.0);
-    add_label(this, grid, m_is_sell ? _t("Received In") : _t("Pay From"));
-    w_from_choice = add_from(this, grid, m_from_id_a, -1, -1, currency_n->m_id);
-    w_notes_text = add_notes(this, grid);
+    add_label(panel, grid, _t("Grams"), true);
+    w_grams_text = add_grams(panel, grid, 0.0);
+    add_label(panel, grid, m_is_sell ? _t("Received In") : _t("Pay From"));
+    w_from_choice = add_from(panel, grid, m_from_id_a, -1, -1, currency_n->m_id);
+    w_notes_text = add_notes(box);
 
     add_buttons(this, GetSizer());
     Bind(wxEVT_BUTTON, &DigitalGoldEntryDialog::onOk, this, wxID_OK);
@@ -909,14 +953,17 @@ GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
 void GoldPieceDialog::createControls(int64 id)
 {
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
-    wxFlexGridSizer* grid = add_grid(this);
+    wxSizer* row_sizer = add_box_row(this);
+    const Box item_box = add_box(this, row_sizer, _t("Jewellery Details"));
+    wxWindow* panel = item_box.panel;
+    wxFlexGridSizer* grid = item_box.grid;
 
-    add_label(this, grid, _t("Item Name"));
-    w_name_text = add_text(this, grid, m_asset_d.m_name);
-    w_date_picker = add_date(this, grid, _t("Date"));
+    add_label(panel, grid, _t("Item Name"), true);
+    w_name_text = add_text(panel, grid, m_asset_d.m_name);
+    w_date_picker = add_date(panel, grid, _t("Date"));
 
-    add_label(this, grid, _t("Purity"));
-    w_karat_choice = new wxChoice(this, wxID_ANY);
+    add_label(panel, grid, _t("Purity"));
+    w_karat_choice = new wxChoice(panel, wxID_ANY);
     for (double karat : s_karat_a) {
         w_karat_choice->Append(karat > 0 ? GoldPiece::karat_name(karat) : _t("Not Gold"));
         if (karat == m_piece.m_karat)
@@ -926,8 +973,8 @@ void GoldPieceDialog::createControls(int64 id)
         w_karat_choice->SetSelection(m_mode == MODE_MINT ? 0 : 1);
     grid->Add(w_karat_choice, g_flagsExpand);
 
-    add_label(this, grid, _t("Gold Weight (Grams)"));
-    w_weight_text = add_grams(this, grid, m_piece.m_weight);
+    add_label(panel, grid, _t("Gold Weight (Grams)"));
+    w_weight_text = add_grams(panel, grid, m_piece.m_weight);
     mmToolTip(w_weight_text, _t("Only the gold, without stones. The value today is worked out from it."));
 
     if (m_mode == MODE_EDIT) {
@@ -937,16 +984,22 @@ void GoldPieceDialog::createControls(int64 id)
         if (TrxLinkModel::instance().find_ref_data_a(
             AssetModel::s_ref_type, m_asset_d.m_id
         ).empty()) {
-            add_label(this, grid, _t("Cost"));
-            w_cost_text = add_amount(this, grid, currency_n, GoldPiece::paid(m_asset_d));
+            add_label(panel, grid, _t("Cost"));
+            w_cost_text = add_amount(panel, grid, currency_n, GoldPiece::paid(m_asset_d));
         }
         else
             w_date_picker->Enable(false);
     }
     else {
+        const Box paid_box = add_box(this, row_sizer,
+            (m_mode == MODE_NEW) ? _t("Payment Details") : _t("Digital Gold and Charges")
+        );
+        panel = paid_box.panel;
+        grid = paid_box.grid;
+
         if (m_mode == MODE_NEW) {
-            add_label(this, grid, _t("How You Got It"));
-            w_how_choice = new wxChoice(this, wxID_ANY);
+            add_label(panel, grid, _t("How You Got It"));
+            w_how_choice = new wxChoice(panel, wxID_ANY);
             w_how_choice->Append(_t("Bought"));
             w_how_choice->Append(_t("Gift or Inherited"));
             w_how_choice->Append(_t("Bought Earlier, Not From My Accounts"));
@@ -954,12 +1007,12 @@ void GoldPieceDialog::createControls(int64 id)
             grid->Add(w_how_choice, g_flagsExpand);
         }
 
-        add_label(this, grid, _t("Jeweller"));
-        w_shop_text = add_text(this, grid, "");
+        add_label(panel, grid, _t("Jeweller"));
+        w_shop_text = add_text(panel, grid, "");
 
         if (m_mode == MODE_NEW) {
-            add_label(this, grid, _t("Gold Savings Plan"));
-            w_plan_choice = new wxChoice(this, wxID_ANY);
+            add_label(panel, grid, _t("Gold Savings Plan"));
+            w_plan_choice = new wxChoice(panel, wxID_ANY);
             w_plan_choice->Append(_t("None"));
             m_plan_id_a.push_back(-1);
             w_plan_choice->SetSelection(0);
@@ -977,30 +1030,30 @@ void GoldPieceDialog::createControls(int64 id)
                 }
             }
             grid->Add(w_plan_choice, g_flagsExpand);
-            add_label(this, grid, _t("Paid from the Plan"));
-            w_plan_text = add_amount(this, grid, currency_n, balance);
+            add_label(panel, grid, _t("Paid from the Plan"));
+            w_plan_text = add_amount(panel, grid, currency_n, balance);
         }
         else {
-            add_label(this, grid, _t("Digital Gold"));
-            w_gold_choice = add_digital(this, grid, m_gold_id_a, id);
-            add_label(this, grid, _t("Digital Gold Used (Grams)"));
-            w_grams_text = add_grams(this, grid, 0.0);
+            add_label(panel, grid, _t("Digital Gold"));
+            w_gold_choice = add_digital(panel, grid, m_gold_id_a, id);
+            add_label(panel, grid, _t("Digital Gold Used (Grams)"), true);
+            w_grams_text = add_grams(panel, grid, 0.0);
         }
 
-        add_label(this, grid, m_mode == MODE_MINT ? _t("Charges Paid From") : _t("Paid From"));
-        w_from_choice = add_from(this, grid, m_from_id_a, -1, -1, currency_n->m_id, true);
-        add_label(this, grid, m_mode == MODE_MINT
+        add_label(panel, grid, m_mode == MODE_MINT ? _t("Charges Paid From") : _t("Paid From"));
+        w_from_choice = add_from(panel, grid, m_from_id_a, -1, -1, currency_n->m_id, true);
+        add_label(panel, grid, m_mode == MODE_MINT
             ? _t("Making and Delivery Charges") : _t("Paid from This Account")
         );
-        w_from_text = add_amount(this, grid, currency_n, 0.0);
+        w_from_text = add_amount(panel, grid, currency_n, 0.0);
 
         if (m_mode == MODE_NEW) {
-            add_label(this, grid, _t("Cost"));
-            w_cost_text = add_amount(this, grid, currency_n, 0.0);
+            add_label(panel, grid, _t("Cost"));
+            w_cost_text = add_amount(panel, grid, currency_n, 0.0);
             mmToolTip(w_cost_text, _t("What was paid then. It is not taken from any account."));
         }
     }
-    w_notes_text = add_notes(this, grid, m_asset_d.m_notes);
+    w_notes_text = add_notes(item_box, m_asset_d.m_notes);
     add_buttons(this, GetSizer());
 
     if (w_how_choice) {
@@ -1238,22 +1291,25 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
     wxDialog::Create(parent_win, wxID_ANY, _t("Sell or Give Away"));
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
-    wxFlexGridSizer* grid = add_grid(this, m_asset_d.m_name);
+    const Box box = add_box(this, add_box_row(this), _t("Sale or Gift Details"));
+    wxWindow* panel = box.panel;
+    wxFlexGridSizer* grid = box.grid;
 
-    add_label(this, grid, _t("What Happened"));
-    w_how_choice = new wxChoice(this, wxID_ANY);
+    add_fixed(panel, grid, _t("Item Name"), m_asset_d.m_name);
+    add_label(panel, grid, _t("What Happened"));
+    w_how_choice = new wxChoice(panel, wxID_ANY);
     w_how_choice->Append(_t("Sold"));
     w_how_choice->Append(_t("Given as a Gift"));
     w_how_choice->SetSelection(0);
     grid->Add(w_how_choice, g_flagsExpand);
-    w_date_picker = add_date(this, grid, _t("Date"));
-    add_label(this, grid, _t("Amount Received"));
-    w_amount_text = add_amount(this, grid, currency_n, 0.0);
-    add_label(this, grid, _t("Received In"));
-    w_to_choice = add_from(this, grid, m_to_id_a, -1, -1, currency_n->m_id);
-    add_label(this, grid, _t("To Whom"));
-    w_buyer_text = add_text(this, grid, "");
-    w_notes_text = add_notes(this, grid);
+    w_date_picker = add_date(panel, grid, _t("Date"));
+    add_label(panel, grid, _t("Amount Received"));
+    w_amount_text = add_amount(panel, grid, currency_n, 0.0);
+    add_label(panel, grid, _t("Received In"));
+    w_to_choice = add_from(panel, grid, m_to_id_a, -1, -1, currency_n->m_id);
+    add_label(panel, grid, _t("To Whom"));
+    w_buyer_text = add_text(panel, grid, "");
+    w_notes_text = add_notes(box);
 
     add_buttons(this, GetSizer());
     w_how_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
@@ -1344,31 +1400,47 @@ GoldRateDialog::GoldRateDialog(wxWindow* parent_win)
 {
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
     wxDialog::Create(parent_win, wxID_ANY, _t("Gold Rate"));
-    wxFlexGridSizer* grid = add_grid(this);
-    w_date_picker = add_date(this, grid, _t("Date"));
-    add_label(this, grid, _t("24K Rate per Gram"));
-    w_rate_text = add_amount(this, grid,
+    const Box box = add_box(this, add_box_row(this), _t("Gold Rate History"));
+    wxFlexGridSizer* grid = box.grid;
+    wxWindow* panel = box.panel;
+
+    // the list is above the fields, as for the prices of a stock
+    w_list = new wxListCtrl(box.frame, wxID_ANY, wxDefaultPosition,
+        FromDIP(wxSize(320, 220)), wxLC_REPORT | wxLC_SINGLE_SEL
+    );
+    w_list->InsertColumn(0, _t("Date"), wxLIST_FORMAT_LEFT, FromDIP(100));
+    w_list->InsertColumn(1, _t("24K"), wxLIST_FORMAT_RIGHT, FromDIP(98));
+    w_list->InsertColumn(2, _t("22K"), wxLIST_FORMAT_RIGHT, FromDIP(98));
+    box.sizer->Insert(0, w_list, g_flagsExpand);
+    w_list->MoveBeforeInTabOrder(box.panel);
+
+    w_date_picker = add_date(panel, grid, _t("Date"));
+    add_label(panel, grid, _t("24K Rate per Gram"), true);
+    w_rate_text = add_amount(panel, grid,
         CurrencyModel::instance().get_base_data_n(), GoldRate::today()
     );
     mmToolTip(w_rate_text, _t("Other purities are worked out from the 24K rate"));
 
-    wxButton* add_btn = new wxButton(this, wxID_ANY, _t("&Save Rate"));
-    GetSizer()->Add(add_btn, 0, wxALIGN_RIGHT | wxRIGHT, 10);
-    w_list = new wxListCtrl(this, wxID_ANY, wxDefaultPosition,
-        FromDIP(wxSize(320, 220)), wxLC_REPORT | wxLC_SINGLE_SEL
-    );
-    w_list->InsertColumn(0, _t("Date"), wxLIST_FORMAT_LEFT, FromDIP(110));
-    w_list->InsertColumn(1, _t("24K"), wxLIST_FORMAT_RIGHT, FromDIP(95));
-    w_list->InsertColumn(2, _t("22K"), wxLIST_FORMAT_RIGHT, FromDIP(95));
-    GetSizer()->Add(w_list, 1, wxEXPAND | wxALL, 10);
-
     wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
-    GetSizer()->Add(btn_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
-    w_delete_btn = new wxButton(this, wxID_ANY, _t("&Delete Rate"));
-    btn_sizer->Add(w_delete_btn);
-    btn_sizer->AddStretchSpacer();
-    btn_sizer->Add(new wxButton(this, wxID_CANCEL, _t("&Close ")));
+    box.sizer->Add(btn_sizer, wxSizerFlags(g_flagsV).Center());
+    w_delete_btn = new wxButton(box.frame, wxID_ANY, _t("&Delete "));
+    mmToolTip(w_delete_btn, _t("Delete the selected rate"));
+    btn_sizer->Add(w_delete_btn, g_flagsH);
+    wxButton* add_btn = new wxButton(box.frame, wxID_ANY, _t("&Add "));
+    mmToolTip(add_btn, _t("Save the rate of this date"));
+    btn_sizer->Add(add_btn, g_flagsH);
 
+    GetSizer()->Add(new wxStaticLine(this, wxID_ANY), 0, wxEXPAND | wxALL, 1);
+    GetSizer()->Add(
+        new wxButton(this, wxID_CANCEL, wxGetTranslation(g_CloseLabel)),
+        wxSizerFlags(g_flagsV).Center()
+    );
+
+    auto enable_delete = [this](wxListEvent&) {
+        w_delete_btn->Enable(w_list->GetSelectedItemCount() > 0);
+    };
+    w_list->Bind(wxEVT_LIST_ITEM_SELECTED, enable_delete);
+    w_list->Bind(wxEVT_LIST_ITEM_DESELECTED, enable_delete);
     add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAdd(); });
     w_delete_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onDelete(); });
     fillList();
@@ -1390,7 +1462,7 @@ void GoldRateDialog::fillList()
         w_list->SetItem(row, 2, CurrencyModel::instance().toCurrency(sh_d.m_price * 22.0 / 24.0));
         m_id_a.push_back(sh_d.m_id);
     }
-    w_delete_btn->Enable(!m_id_a.empty());
+    w_delete_btn->Enable(false);
 }
 
 void GoldRateDialog::onAdd()

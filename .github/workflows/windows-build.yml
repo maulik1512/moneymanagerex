@@ -1,4 +1,4 @@
-# Builds the portable Windows version of this fork.
+# Builds the Windows installer of this fork.
 # Library versions and options follow the official .appveyor.yml.
 name: Windows Build
 
@@ -78,7 +78,16 @@ jobs:
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -T host=x64 "-DCMAKE_PREFIX_PATH=%CURL_DIR%" -DwxWidgets_USE_REL_AND_DBG=0 -DGETTEXT_MSGFMT_EXECUTABLE=C:/msys64/mingw64/bin/msgfmt.exe -DGETTEXT_MSGMERGE_EXECUTABLE=C:/msys64/mingw64/bin/msgmerge.exe || exit /b 1
           cmake --build build --config Release -- /maxcpucount /verbosity:minimal /nologo "/flp:errorsonly;logfile=build-errors.txt" || exit /b 1
-          cd build && cpack -G ZIP -C Release || exit /b 1
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe") { return }
+          choco install nsis -y --no-progress
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { throw 'NSIS is missing' }
+
+      - name: Make the installer
+        run: cd build && cpack -G "NSIS;ZIP" -C Release
 
       # Puts the compiler's errors on the public page of the build.
       - name: Show build errors
@@ -93,21 +102,34 @@ jobs:
             Write-Host ('::error::' + ($part -join '%0A'))
           }
 
-      # An empty mmexini.db3 beside the program keeps its settings in its own folder,
-      # away from an installed Money Manager Ex.
-      - name: Make it portable
+      # The settings of the user are in %APPDATA%\MoneyManagerEx\mmexini.db3. The installer
+      # must not touch them, and must not contain a mmexini.db3: with such a file beside it,
+      # the program is portable and ignores the settings of the user.
+      - name: Check the installer
         shell: pwsh
         run: |
-          $zip = Get-ChildItem build -Filter *.zip | Select-Object -First 1
-          Expand-Archive $zip.FullName -DestinationPath out
-          $app = Get-ChildItem out -Directory | Select-Object -First 1
-          New-Item -ItemType File (Join-Path $app.FullName 'mmexini.db3') -Force | Out-Null
-          if (-not (Test-Path (Join-Path $app.FullName 'bin/mmex.exe'))) { throw 'mmex.exe is missing' }
-          Get-ChildItem (Join-Path $app.FullName 'bin') | Format-Table Name, Length
+          function Stop-Build($text) { Write-Host "::error::$text"; exit 1 }
+          $setup = @(Get-ChildItem build -File -Filter 'mmex-*.exe')
+          if ($setup.Count -ne 1) { Stop-Build 'The setup .exe is missing' }
+
+          $files = @(Get-ChildItem build/_CPack_Packages/*/NSIS -Recurse -File)
+          if (-not ($files | Where-Object { $_.Name -eq 'mmex.exe' })) { Stop-Build 'mmex.exe is not in the installer' }
+          if ($files | Where-Object { $_.Name -eq 'mmexini.db3' }) { Stop-Build 'mmexini.db3 is in the installer' }
+          $script = $files | Where-Object { $_.Name -eq 'project.nsi' } | Select-Object -First 1
+          if (-not $script) { Stop-Build 'The script of the installer is missing' }
+          if (Select-String -Path $script.FullName -Pattern 'APPDATA|mmexini' -Quiet) { Stop-Build 'The installer touches the settings of the user' }
+
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item $setup[0].FullName out
+          Write-Host ('::notice::{0}, {1:N1} MB' -f $setup[0].Name, ($setup[0].Length / 1MB))
+          # what the uninstaller removes, except the files that were installed
+          $removed = Select-String -Path $script.FullName -Pattern '^\s*(RMDir|Delete)\b' |
+            ForEach-Object { $_.Line.Trim() } | Where-Object { $_ -notmatch '^(Delete|RMDir) "\$INSTDIR\\' }
+          Write-Host ('::notice::Also removed when uninstalling: ' + ($removed -join '%0A'))
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mmex-gold-portable-x64
-          path: out
+          name: mmex-gold-setup-x64
+          path: out/*.exe
           if-no-files-found: error
           retention-days: 90

@@ -1,0 +1,245 @@
+/*******************************************************
+ Copyright (C) 2026 maulik1512
+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with this program; if not, write to the Free Software
+ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ ********************************************************/
+
+#include "GoldList.h"
+#include "GoldPanel.h"
+
+#include "util/mmImage.h"
+
+wxBEGIN_EVENT_TABLE(GoldList, ListBase)
+    EVT_RIGHT_DOWN(                   GoldList::onMouseRightClick)
+    EVT_LEFT_DOWN(                    GoldList::onListLeftClick)
+    EVT_LIST_ITEM_ACTIVATED(wxID_ANY, GoldList::onListItemActivated)
+    EVT_LIST_ITEM_SELECTED(wxID_ANY,  GoldList::onListItemChanged)
+    EVT_LIST_ITEM_DESELECTED(wxID_ANY, GoldList::onListItemChanged)
+    EVT_LIST_KEY_DOWN(wxID_ANY,       GoldList::onListKeyDown)
+wxEND_EVENT_TABLE()
+
+// The columns agree with the cells filled by GoldPanel.
+const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
+{
+    static const std::vector<ListColumnInfo> info_all = {
+        { 0, true, _n("Icon"),             25,  _FL, false, false },
+        { 1, true, _n("Name"),             200, _FL, false, true  },
+        { 2, true, _n("Items"),            70,  _FR, false, false },
+        { 3, true, _n("Put In"),           130, _FR, false, false },
+        { 4, true, _n("Value Today"),      130, _FR, false, false },
+        { 5, true, _n("Gain/Loss"),        130, _FR, false, false },
+    };
+    static const std::vector<ListColumnInfo> info_plans = {
+        { 0, true, _n("Icon"),             25,  _FL, false, false },
+        { 1, true, _n("Name"),             170, _FL, true,  true  },
+        { 2, true, _n("Jeweller"),         130, _FL, true,  true  },
+        { 3, true, _n("Monthly"),          90,  _FR, true,  false },
+        { 4, true, _n("Paid"),             60,  _FR, true,  false },
+        { 5, true, _n("Next Due"),         90,  _FL, true,  false },
+        { 6, true, _n("Last Instalment"),  105, _FL, true,  false },
+        { 7, true, _n("Paid In"),          100, _FR, true,  false },
+        { 8, true, _n("Bonus Added"),      100, _FR, true,  false },
+        { 9, true, _n("Balance"),          100, _FR, true,  false },
+        { 10, true, _n("Status"),          130, _FL, true,  false },
+    };
+    static const std::vector<ListColumnInfo> info_digital = {
+        { 0, true, _n("Icon"),             25,  _FL, false, false },
+        { 1, true, _n("Name"),             190, _FL, true,  true  },
+        { 2, true, _n("Bought From"),      140, _FL, true,  true  },
+        { 3, true, _n("Grams"),            90,  _FR, true,  false },
+        { 4, true, _n("Average per Gram"), 120, _FR, true,  false },
+        { 5, true, _n("Cost"),             110, _FR, true,  false },
+        { 6, true, _n("Value Today"),      110, _FR, true,  false },
+        { 7, true, _n("Gain/Loss"),        110, _FR, true,  false },
+    };
+    static const std::vector<ListColumnInfo> info_entries = {
+        { 0, true, _n("Icon"),             25,  _FL, false, false },
+        { 1, true, _n("Date"),             90,  _FL, true,  false },
+        { 2, true, _n("Entry"),            160, _FL, true,  false },
+        { 3, true, _n("Grams"),            90,  _FR, true,  false },
+        { 4, true, _n("Rate per Gram"),    110, _FR, true,  false },
+        { 5, true, _n("Amount"),           110, _FR, true,  false },
+        { 6, true, _n("Account"),          150, _FL, true,  false },
+        { 7, true, _n("Notes"),            250, _FL, true,  true  },
+    };
+    static const std::vector<ListColumnInfo> info_jewellery = {
+        { 0, true, _n("Icon"),             25,  _FL, false, false },
+        { 1, true, _n("Name"),             180, _FL, true,  true  },
+        { 2, true, _n("Date"),             90,  _FL, true,  false },
+        { 3, true, _n("Purity"),           60,  _FR, true,  false },
+        { 4, true, _n("Gold Weight"),      90,  _FR, true,  false },
+        { 5, true, _n("Cost"),             110, _FR, true,  false },
+        { 6, true, _n("Value Today"),      110, _FR, true,  false },
+        { 7, true, _n("Gain/Loss"),        110, _FR, true,  false },
+        { 8, true, _n("Status"),           130, _FL, true,  false },
+        { 9, true, _n("Notes"),            250, _FL, true,  true  },
+    };
+    switch (layout) {
+    case LAYOUT_PLANS:     return info_plans;
+    case LAYOUT_DIGITAL:   return info_digital;
+    case LAYOUT_ENTRIES:   return info_entries;
+    case LAYOUT_JEWELLERY: return info_jewellery;
+    default:               return info_all;
+    }
+}
+
+// The ordinary colours of a row, with the text closer to the background.
+static wxListItemAttr* new_dim_attr(const wxListItemAttr& attr)
+{
+    const wxColour fg = attr.GetTextColour();
+    const wxColour bg = attr.GetBackgroundColour();
+    auto mix = [](int f, int b) {
+        return static_cast<unsigned char>((f + b) / 2);
+    };
+    return new wxListItemAttr(
+        wxColour(
+            mix(fg.Red(), bg.Red()), mix(fg.Green(), bg.Green()), mix(fg.Blue(), bg.Blue())
+        ),
+        bg, wxNullFont
+    );
+}
+
+GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
+    ListBase(parent_win, wxID_ANY),
+    w_dim_attr1(new_dim_attr(*w_attr1)),
+    w_dim_attr2(new_dim_attr(*w_attr2)),
+    w_panel(panel)
+{
+    mmImage::themeMetaColour(this, mmImage::COLOR_LISTPANEL);
+
+    static const wxString name_a[] = {
+        "GOLD", "GOLD_PLANS", "GOLD_DIGITAL", "GOLD_ENTRIES", "GOLD_JEWELLERY"
+    };
+    m_setting_name = name_a[layout];
+    o_sort_prefix  = m_setting_name;
+    m_col_info_id  = layout_info(layout);
+    m_col_id_nr    = ListColumnInfo::getListId(m_col_info_id);
+    if (layout != LAYOUT_ALL) {
+        // by name; the entries by date, the latest first
+        m_sort_col_id = { 1 };
+        m_sort_asc    = { layout != LAYOUT_ENTRIES };
+    }
+    createColumns();
+}
+
+int GoldList::getSortIcon(bool asc) const
+{
+    return asc ? ICON_UPARROW : ICON_DOWNARROW;
+}
+
+wxString GoldList::OnGetItemText(long item, long col_nr) const
+{
+    return w_panel->getItem(item, getColId_Nr(static_cast<int>(col_nr)));
+}
+
+int GoldList::OnGetItemImage(long item) const
+{
+    const GoldPanel::Row* row_n = w_panel->row(item);
+    return row_n ? row_n->icon : -1;
+}
+
+wxListItemAttr* GoldList::OnGetItemAttr(long row) const
+{
+    const GoldPanel::Row* row_n = w_panel->row(row);
+    if (!row_n || !row_n->is_dim)
+        return ListBase::OnGetItemAttr(row);
+    return (row % 2) ? w_dim_attr2.get() : w_dim_attr1.get();
+}
+
+void GoldList::doRefreshItems(int64 select_id)
+{
+    DeleteAllItems();
+    const long count = static_cast<long>(w_panel->m_row_a.size());
+    SetItemCount(count);
+    if (count > 0)
+        RefreshItems(0, count - 1);
+
+    // with only one, there is nothing to choose
+    long select_row = (count == 1) ? 0 : -1;
+    for (long i = 0; i < count; ++i) {
+        if (select_id > 0 && w_panel->m_row_a[i].id == select_id)
+            select_row = i;
+    }
+    selectRow(select_row);
+}
+
+void GoldList::selectRow(long row)
+{
+    const long old_row = GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    if (old_row >= 0 && old_row != row)
+        SetItemState(old_row, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+    if (row >= 0) {
+        SetItemState(row,
+            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+            wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED
+        );
+        EnsureVisible(row);
+    }
+    w_panel->updateBottomPanel();
+}
+
+void GoldList::onColClick(wxListEvent& event)
+{
+    const int col_nr = (event.GetId() == MENU_HEADER_SORT) ? m_sel_col_nr : event.GetColumn();
+    if (!isValidColNr(col_nr))
+        return;
+
+    const int col_id = getColId_Nr(col_nr);
+    if (m_sort_col_id.empty() || !m_col_info_id[col_id].sortable)
+        return;
+
+    if (m_sort_col_id[0] != col_id)
+        m_sort_col_id[0] = col_id;
+    else if (event.GetId() != MENU_HEADER_SORT)
+        m_sort_asc[0] = !m_sort_asc[0];
+    updateSortIcon();
+    savePref();
+
+    const GoldPanel::Row* row_n = w_panel->selected();
+    const int64 select_id = row_n ? row_n->id : int64(-1);
+    w_panel->sortList();
+    doRefreshItems(select_id);
+}
+
+void GoldList::onMouseRightClick(wxMouseEvent& event)
+{
+    int flags = wxLIST_HITTEST_ONITEM;
+    selectRow(HitTest(event.GetPosition(), flags));
+    w_panel->showPopupMenu(this, event.GetPosition());
+}
+
+void GoldList::onListLeftClick(wxMouseEvent& event)
+{
+    int flags = wxLIST_HITTEST_ONITEM;
+    if (HitTest(event.GetPosition(), flags) == wxNOT_FOUND)
+        selectRow(-1);
+    event.Skip();
+}
+
+void GoldList::onListItemActivated(wxListEvent& WXUNUSED(event))
+{
+    w_panel->onListItemActivated();
+}
+
+void GoldList::onListItemChanged(wxListEvent& WXUNUSED(event))
+{
+    w_panel->updateBottomPanel();
+}
+
+void GoldList::onListKeyDown(wxListEvent& event)
+{
+    if (event.GetKeyCode() != WXK_DELETE || !w_panel->deleteSelected())
+        event.Skip();
+}

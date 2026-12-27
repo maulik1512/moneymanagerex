@@ -76,7 +76,6 @@
 #include "dialog/BudgetYearDialog.h"
 #include "dialog/CurrencyChoiceDialog.h"
 #include "dialog/DiagnosticsDialog.h"
-
 #include "dialog/MergeCategoryDialog.h"
 #include "dialog/MergePayeeDialog.h"
 #include "dialog/MergeTagDialog.h"
@@ -496,9 +495,18 @@ void mmFrame::resetNavTreeControl()
     // -Check if image list was changed and update if necessary:
     if (NavTreeIconImages::instance().isListChanged()) {
         mmNavigatorList::instance().LoadFromDB();  // reinit index
-        const auto navIconSize = PrefModel::instance().getNavigationIconSize();
-        m_nav_tree_ctrl->SetImages(NavTreeIconImages::instance().getList(navIconSize));
+        setNavTreeImages();
     }
+}
+
+void mmFrame::setNavTreeImages()
+{
+    const auto navIconSize = PrefModel::instance().getNavigationIconSize();
+    auto images = NavTreeIconImages::instance().getList(navIconSize);
+    // The numbers of the other images are saved in settings: do not change them.
+    m_nav_jewellery_img = static_cast<int>(images.size());
+    images.push_back(mmImage::bitmapBundle(mmImage::png::JEWELLERY, navIconSize));
+    m_nav_tree_ctrl->SetImages(images);
 }
 
 void mmFrame::cleanupNavTreeControl(wxTreeItemId& item)
@@ -866,9 +874,7 @@ void mmFrame::createControls()
     mmImage::themeMetaColour(m_nav_tree_ctrl, mmImage::COLOR_NAVPANEL);
     mmImage::themeMetaColour(m_nav_tree_ctrl, mmImage::COLOR_NAVPANEL_FONT, true);
 
-    const auto navIconSize = PrefModel::instance().getNavigationIconSize();
-    //m_nav_tree_ctrl->SetImages(mmImage::navtree_bitmapBundle_a(navIconSize));
-    m_nav_tree_ctrl->SetImages(NavTreeIconImages::instance().getList(navIconSize));
+    setNavTreeImages();
     m_nav_tree_ctrl->SetIndent(10);
 
     m_nav_tree_ctrl->Connect(
@@ -4008,16 +4014,16 @@ wxTreeItemId mmFrame::addNavTreeGold(const wxTreeItemId& root)
 {
     wxTreeItemId section = addNavTreeSection(root,
         GoldPanel::page_name(GoldPanel::PAGE_ALL),
-        mmImage::img::ASSET_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_ALL
+        m_nav_jewellery_img, mmTreeItemData::GOLD, GoldPanel::PAGE_ALL
     );
     addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_PLANS),
         mmImage::img::TERMACCOUNT_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_PLANS
     );
     addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_DIGITAL),
-        mmImage::img::STOCK_ACC_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_DIGITAL
+        mmImage::acc_img::ACC_ICON_COINS, mmTreeItemData::GOLD, GoldPanel::PAGE_DIGITAL
     );
     addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_JEWELLERY),
-        mmImage::img::ASSET_NORMAL_PNG, mmTreeItemData::GOLD, GoldPanel::PAGE_JEWELLERY
+        m_nav_jewellery_img, mmTreeItemData::GOLD, GoldPanel::PAGE_JEWELLERY
     );
     return section;
 }
@@ -4058,8 +4064,11 @@ bool mmFrame::selectNavTreeData(int type, int64 id)
 
 void mmFrame::createGoldPage(int64 page)
 {
-    if (panelCurrent_ && panelCurrent_->GetId() == mmID_GOLD) {
-        dynamic_cast<GoldPanel*>(panelCurrent_)->showPage(page);
+    GoldPanel* gold_panel = (panelCurrent_ && panelCurrent_->GetId() == mmID_GOLD)
+        ? dynamic_cast<GoldPanel*>(panelCurrent_)
+        : nullptr;
+    if (gold_panel && gold_panel->canShow(page)) {
+        gold_panel->showPage(page);
     }
     else {
         DoWindowsFreezeThaw(homePanel_);
@@ -4142,7 +4151,7 @@ void mmFrame::showGoldPopupMenu(int64 page, const wxPoint& pt)
     if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_DIGITAL)
         item_a.push_back({ GoldAction::DIGITAL_NEW, _tu("New &Digital Gold…") });
     if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_JEWELLERY)
-        item_a.push_back({ GoldAction::PIECE_NEW, _tu("Add &Jewellery…") });
+        item_a.push_back({ GoldAction::PIECE_NEW, _tu("New &Jewellery…") });
     item_a.push_back({ GoldAction::RATE, _tu("Gold &Rate…") });
     for (size_t i = 0; i < item_a.size(); ++i)
         menu.Append(static_cast<int>(i) + 1, item_a[i].second);

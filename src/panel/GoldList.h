@@ -1,0 +1,82 @@
+/*******************************************************
+ Copyright (C) 2026 maulik1512
+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with this program; if not, write to the Free Software
+ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ ********************************************************/
+
+#pragma once
+
+#include "base/_defs.h"
+#include "_ListBase.h"
+
+class GoldPanel;
+
+// The list of a page of "Jewellery & Gold". The rows are kept by GoldPanel.
+class GoldList : public ListBase
+{
+    friend class GoldPanel;
+
+    DECLARE_NO_COPY_CLASS(GoldList)
+    wxDECLARE_EVENT_TABLE();
+
+public:
+    // Each layout has its own columns; their widths and order are saved separately.
+    enum LAYOUT {
+        LAYOUT_ALL = 0,
+        LAYOUT_PLANS,
+        LAYOUT_DIGITAL,
+        LAYOUT_ENTRIES,
+        LAYOUT_JEWELLERY
+    };
+    enum ICON {
+        ICON_PLAN = 0,
+        ICON_DIGITAL,
+        ICON_JEWELLERY,
+        ICON_CLOSED,
+        ICON_UPARROW,
+        ICON_DOWNARROW
+    };
+
+private:
+    // rows of what is not owned any more
+    wxSharedPtr<wxListItemAttr> w_dim_attr1, w_dim_attr2;
+
+    GoldPanel* w_panel = nullptr;
+
+public:
+    GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout);
+
+private:
+    static auto layout_info(LAYOUT layout) -> const std::vector<ListColumnInfo>&;
+
+    // override ListBase
+    virtual void onColClick(wxListEvent& event) override;
+    virtual int  getSortIcon(bool asc) const override;
+    virtual auto OnGetItemAttr(long row) const -> wxListItemAttr* override;
+
+    // override wxListCtrl
+    virtual auto OnGetItemText(long item, long col_nr) const -> wxString override;
+    virtual int  OnGetItemImage(long item) const override;
+
+    // show the rows of the panel again, and select one of them
+    void doRefreshItems(int64 select_id);
+    void selectRow(long row);
+
+    void onMouseRightClick(  wxMouseEvent& event);
+    void onListLeftClick(    wxMouseEvent& event);
+    void onListItemActivated(wxListEvent&  event);
+    void onListItemChanged(  wxListEvent&  event);
+    void onListKeyDown(      wxListEvent&  event);
+};

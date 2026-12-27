@@ -20,9 +20,10 @@
 
 #include <algorithm>
 
-
 #include "base/_constants.h"
 #include "util/_util.h"
+#include "util/mmImage.h"
+#include "util/mmSplitterWindow.h"
 #include "app/mmFrame.h"
 #include "model/Gold.h"
 #include "model/GoldPlan.h"
@@ -36,7 +37,7 @@ static wxString money(double value)
 
 static wxString grams(double value)
 {
-    return wxString::Format("%.4f g", value);
+    return CurrencyModel::instance().toString(value, nullptr, 4) + " g";
 }
 
 static wxString show_date(const mmDate& date)
@@ -63,7 +64,17 @@ const wxString GoldPanel::page_name(int64 page)
     return _t("Jewellery & Gold");
 }
 
+GoldList::LAYOUT GoldPanel::page_layout(int64 page)
+{
+    if (page == PAGE_PLANS)     return GoldList::LAYOUT_PLANS;
+    if (page == PAGE_DIGITAL)   return GoldList::LAYOUT_DIGITAL;
+    if (page == PAGE_JEWELLERY) return GoldList::LAYOUT_JEWELLERY;
+    if (page > 0)               return GoldList::LAYOUT_ENTRIES;
+    return GoldList::LAYOUT_ALL;
+}
+
 GoldPanel::GoldPanel(mmFrame* frame, wxWindow* parent_win, wxWindowID win_id, int64 page) :
+    m_page(page),
     w_frame(frame)
 {
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
@@ -71,153 +82,219 @@ GoldPanel::GoldPanel(mmFrame* frame, wxWindow* parent_win, wxWindowID win_id, in
         wxDefaultPosition, wxDefaultSize, wxNO_BORDER | wxTAB_TRAVERSAL
     );
 
+    this->windowsFreezeThaw();
+    createCommands();
+    createControls();
+    refreshList();
+    this->windowsFreezeThaw();
+    GetSizer()->Fit(this);
+    GetSizer()->SetSizeHints(this);
+    mmThemeAutoColour(this);
+}
+
+void GoldPanel::createCommands()
+{
+    const auto action = Command::KIND_ACTION;
+    const Command open = { Command::KIND_OPEN, GoldAction::RATE,
+        _t("&Open "), _t("Open the selected item"), _t("&Open")
+    };
+
+    switch (page_layout(m_page)) {
+    case GoldList::LAYOUT_ALL:
+        m_tip = _t("Gold savings plans, digital gold and jewellery are your own money, so they are added to your total financial worth. Double-click a line to open it.");
+        m_command_a = {
+            open,
+            { action, GoldAction::PLAN_NEW, _t("New &Plan"),
+                _t("A jeweller's monthly plan, kept like a recurring deposit"), _tu("New Gold &Plan…") },
+            { action, GoldAction::DIGITAL_NEW, _t("New &Digital Gold"),
+                _t("Gold that an app or a company keeps for you"), _tu("New &Digital Gold…") },
+            { action, GoldAction::PIECE_NEW, _t("New &Jewellery"),
+                _t("Jewellery or a coin that you have"), _tu("New &Jewellery…") },
+        };
+        break;
+    case GoldList::LAYOUT_PLANS:
+        m_tip = _t("A gold savings plan is a jeweller's monthly plan, kept like a recurring deposit. The jeweller's bonus counts only after you add it.");
+        m_command_a = {
+            { action, GoldAction::PLAN_NEW, _t("&New "), _t("New Gold Savings Plan"), _tu("&New Plan…") },
+            open,
+            { action, GoldAction::PLAN_PAY, _t("&Pay Instalment"),
+                _t("Pay the next instalment of the selected plan"), _tu("&Pay Instalment…") },
+            { action, GoldAction::PLAN_BONUS, _t("Add &Bonus"),
+                _t("Add what the jeweller gives on top of your instalments"), _tu("Add &Bonus…") },
+            { action, GoldAction::PLAN_BUY, _t("Buy &Jewellery"),
+                _t("Pay for jewellery or a coin with this plan"), _tu("Buy &Jewellery…") },
+            { action, GoldAction::PLAN_EDIT, _t("&Edit "), _t("Edit Gold Savings Plan"), _tu("&Edit Plan…") },
+        };
+        break;
+    case GoldList::LAYOUT_JEWELLERY:
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, with the gold rate. What you sold or gave away stays in the list, but it is not counted.");
+        m_command_a = {
+            { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
+            { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
+            { action, GoldAction::PIECE_OUT, _t("&Sell or Give"),
+                _t("Sell the selected item, or give it away"), _tu("&Sell or Give Away…") },
+            { action, GoldAction::PIECE_OWNED, _t("Mark as &Owned"),
+                _t("Undo a sale or a gift"), _t("Mark as &Owned") },
+            { action, GoldAction::PIECE_DELETE, _t("&Delete "), _t("Delete Jewellery"), _tu("&Delete Jewellery…") },
+        };
+        break;
+    default: {
+        const bool is_list = (m_page == PAGE_DIGITAL);
+        m_tip = _t("Digital gold is kept for you by an app or a company. It is valued with the gold rate and added to your total financial worth.");
+        if (is_list) {
+            m_command_a.push_back({ action, GoldAction::DIGITAL_NEW,
+                _t("&New "), _t("New Digital Gold"), _tu("&New Digital Gold…")
+            });
+            m_command_a.push_back(open);
+        }
+        m_command_a.push_back({ action, GoldAction::DIGITAL_BUY,
+            _t("&Buy"), _t("Buy Digital Gold"), _tu("&Buy…")
+        });
+        m_command_a.push_back({ action, GoldAction::DIGITAL_SELL,
+            _t("&Sell"), _t("Sell Digital Gold"), _tu("&Sell…")
+        });
+        m_command_a.push_back({ action, GoldAction::DIGITAL_MINT,
+            _t("&Make Jewellery"), _t("Make a coin or jewellery of this gold"),
+            _tu("&Make Coin or Jewellery…")
+        });
+        if (!is_list) {
+            m_command_a.push_back({ action, GoldAction::DIGITAL_DELETE,
+                _t("&Delete "), _t("Delete the selected entry"), _tu("&Delete Entry…")
+            });
+        }
+    }
+    }
+}
+
+void GoldPanel::createControls()
+{
     wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
-    SetSizer(main_sizer);
-    w_title = new wxStaticText(this, wxID_STATIC, "");
-    w_title->SetFont(GetFont().Larger().Bold());
-    main_sizer->Add(w_title, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 10);
-    w_summary = new wxStaticText(this, wxID_STATIC, "");
-    main_sizer->Add(w_summary, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 10);
-    w_btn_sizer = new wxWrapSizer(wxHORIZONTAL);
-    main_sizer->Add(w_btn_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 10);
-    w_list = new wxListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-        wxLC_REPORT | wxLC_SINGLE_SEL
+    this->SetSizer(main_sizer);
+
+    // Header
+    wxPanel* header_panel = new wxPanel(this, wxID_ANY,
+        wxDefaultPosition, wxDefaultSize, wxNO_BORDER | wxTAB_TRAVERSAL
     );
-    main_sizer->Add(w_list, 1, wxEXPAND | wxALL, 10);
-    w_hint = new wxStaticText(this, wxID_STATIC, "");
-    main_sizer->Add(w_hint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 10);
+    main_sizer->Add(header_panel, g_flagsBorder1V);
+    wxBoxSizer* header_sizer = new wxBoxSizer(wxVERTICAL);
+    header_panel->SetSizer(header_sizer);
 
-    w_list->Bind(wxEVT_LIST_ITEM_SELECTED,   [this](wxListEvent&) { updateButtons(); });
-    w_list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { updateButtons(); });
-    w_list->Bind(wxEVT_LIST_ITEM_ACTIVATED,  [this](wxListEvent&) { onActivated(); });
-    w_list->Bind(wxEVT_LIST_COL_CLICK, [this](wxListEvent& event) {
-        const int col = event.GetColumn();
-        if (col < 0 || col >= static_cast<int>(m_col_a.size()))
-            return;
-        m_sort_desc = (col == m_sort_col) ? !m_sort_desc : m_col_a[col].is_number;
-        m_sort_col = col;
-        sortList();
-        fillList();
+    w_title = new wxStaticText(header_panel, wxID_STATIC, "");
+    w_title->SetFont(this->GetFont().Larger().Bold());
+    header_sizer->Add(w_title, g_flagsBorder1V);
+
+    wxBoxSizer* rate_sizer = new wxBoxSizer(wxHORIZONTAL);
+    header_sizer->Add(rate_sizer);
+    w_rate_btn = new wxButton(header_panel, wxID_ANY, _t("Gold Rate"));
+    w_rate_btn->SetBitmap(mmImage::bitmapBundle(mmImage::png::CURRATES, mmImage::bitmapButtonSize));
+    w_rate_btn->SetMinSize(wxSize(150, -1));
+    mmToolTip(w_rate_btn,
+        _t("Today's 24K rate. Jewellery and digital gold are valued with it. Click to change it.")
+    );
+    w_rate_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        w_frame->runGoldAction(GoldAction::RATE, -1);
     });
+    rate_sizer->Add(w_rate_btn, g_flagsBorder1H);
 
-    showPage(page);
+    w_total = new wxStaticText(header_panel, wxID_STATIC, "");
+    header_sizer->Add(w_total, g_flagsBorder1V);
+
+    // List
+    mmSplitterWindow* splitter = new mmSplitterWindow(this, wxID_ANY,
+        wxDefaultPosition, wxSize(200, 200),
+        wxSP_3DBORDER | wxSP_3DSASH | wxNO_BORDER,
+        mmImage::themeMetaColour(mmImage::COLOR_LISTPANEL)
+    );
+    w_list = new GoldList(this, splitter, page_layout(m_page));
+
+    // in the order of GoldList::ICON
+    wxVector<wxBitmapBundle> images;
+    images.push_back(mmImage::bitmapBundle(mmImage::png::TERM_NORMAL));
+    images.push_back(mmImage::bitmapBundle(mmImage::png::ACC_COINS));
+    images.push_back(mmImage::bitmapBundle(mmImage::png::JEWELLERY));
+    images.push_back(mmImage::bitmapBundle(mmImage::png::ACCOUNT_CLOSED));
+    images.push_back(mmImage::bitmapBundle(mmImage::png::UPARROW));
+    images.push_back(mmImage::bitmapBundle(mmImage::png::DOWNARROW));
+    w_list->SetSmallImages(images);
+
+    // Buttons and details
+    w_bottom = new wxPanel(splitter, wxID_ANY,
+        wxDefaultPosition, wxDefaultSize, wxNO_BORDER | wxTAB_TRAVERSAL
+    );
+    splitter->SplitHorizontally(w_list, w_bottom);
+    splitter->SetMinimumPaneSize(100);
+    splitter->SetSashGravity(1.0);
+    main_sizer->Add(splitter, g_flagsExpandBorder1);
+
+    wxBoxSizer* bottom_sizer = new wxBoxSizer(wxVERTICAL);
+    w_bottom->SetSizer(bottom_sizer);
+    wxBoxSizer* button_sizer = new wxBoxSizer(wxHORIZONTAL);
+    bottom_sizer->Add(button_sizer, wxSizerFlags(g_flagsExpandBorder1).Proportion(0));
+
+    for (size_t i = 0; i < m_command_a.size(); ++i) {
+        wxButton* btn = new wxButton(w_bottom, wxID_ANY, m_command_a[i].button);
+        mmToolTip(btn, m_command_a[i].tip);
+        btn->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { runCommand(m_command_a[i]); });
+        button_sizer->Add(btn, 0, wxRIGHT, 5);
+        m_command_a[i].btn = btn;
+    }
+
+    // Infobar-mini
+    w_mini = new wxStaticText(w_bottom, wxID_STATIC, "");
+    button_sizer->Add(w_mini, 1, wxGROW | wxTOP | wxLEFT, 5);
+
+    // Infobar
+    w_info = new wxStaticText(w_bottom, wxID_STATIC, "",
+        wxDefaultPosition, wxSize(200, -1), wxTE_MULTILINE | wxTE_WORDWRAP
+    );
+    bottom_sizer->Add(w_info, g_flagsExpandBorder1);
 }
 
 void GoldPanel::showPage(int64 page)
 {
-    m_page = page;
-    m_sort_col = -1;
-    m_sort_desc = false;
-    m_select_id = -1;
-    addButtons();
+    if (page != m_page) {
+        m_page = page;
+        w_list->selectRow(-1);
+    }
     refreshList();
-    mmThemeAutoColour(this);
-}
-
-void GoldPanel::addButton(const wxString& label, GoldAction action, const wxString& tip)
-{
-    wxButton* btn = new wxButton(this, wxID_ANY, label);
-    if (!tip.empty())
-        mmToolTip(btn, tip);
-    btn->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { run(action); });
-    w_btn_sizer->Add(btn, 0, wxRIGHT | wxBOTTOM, 5);
-    m_btn_a.push_back({ btn, action });
-}
-
-void GoldPanel::addButtons()
-{
-    w_btn_sizer->Clear(true);
-    m_btn_a.clear();
-
-    if (m_page == PAGE_ALL) {
-        addButton(_tu("New Gold &Plan…"), GoldAction::PLAN_NEW,
-            _t("A jeweller's monthly plan, kept like a recurring deposit")
-        );
-        addButton(_tu("New &Digital Gold…"), GoldAction::DIGITAL_NEW);
-        addButton(_tu("Add &Jewellery…"), GoldAction::PIECE_NEW);
-    }
-    else if (m_page == PAGE_PLANS) {
-        addButton(_tu("&New Plan…"), GoldAction::PLAN_NEW);
-        addButton(_tu("&Pay Instalment…"), GoldAction::PLAN_PAY);
-        addButton(_tu("Add &Bonus…"), GoldAction::PLAN_BONUS,
-            _t("Add what the jeweller gives on top of your instalments")
-        );
-        addButton(_tu("Buy &Jewellery…"), GoldAction::PLAN_BUY,
-            _t("Pay for jewellery or a coin with this plan")
-        );
-        addButton(_tu("&Edit Plan…"), GoldAction::PLAN_EDIT);
-    }
-    else if (m_page == PAGE_JEWELLERY) {
-        addButton(_tu("&Add Jewellery…"), GoldAction::PIECE_NEW);
-        addButton(_tu("&Edit…"), GoldAction::PIECE_EDIT);
-        addButton(_tu("&Sell or Give Away…"), GoldAction::PIECE_OUT);
-        addButton(_t("Mark as &Owned"), GoldAction::PIECE_OWNED,
-            _t("Undo a sale or a gift")
-        );
-        addButton(_tu("&Delete…"), GoldAction::PIECE_DELETE);
-    }
-    else {
-        if (m_page == PAGE_DIGITAL)
-            addButton(_tu("&New Digital Gold…"), GoldAction::DIGITAL_NEW);
-        addButton(_tu("&Buy…"), GoldAction::DIGITAL_BUY);
-        addButton(_tu("&Sell…"), GoldAction::DIGITAL_SELL);
-        addButton(_tu("&Make Coin or Jewellery…"), GoldAction::DIGITAL_MINT);
-        if (m_page > 0)
-            addButton(_tu("&Delete Entry…"), GoldAction::DIGITAL_DELETE);
-    }
-    addButton(_tu("Gold &Rate…"), GoldAction::RATE,
-        _t("Today's 24K rate. Jewellery and digital gold are valued with it.")
-    );
 }
 
 void GoldPanel::refreshList()
 {
-    w_list->ClearAll();
-    m_col_a.clear();
-    m_row_a.clear();
-    w_title->SetLabelText(page_name(m_page));
+    const Row* row_n = selected();
+    const int64 select_id = row_n ? row_n->id : int64(-1);
 
+    m_row_a.clear();
     if (m_page == PAGE_ALL)            loadAll();
     else if (m_page == PAGE_PLANS)     loadPlans();
     else if (m_page == PAGE_DIGITAL)   loadDigital();
     else if (m_page == PAGE_JEWELLERY) loadJewellery();
     else                               loadEntries();
-
-    const double rate = GoldRate::today();
-    if (rate > 0)
-        w_hint->SetLabelText(wxString::Format(_t("24K gold rate: %s per gram"), money(rate)));
-    else
-        w_hint->SetLabelText(
-            _t("No gold rate yet. Until you add one, gold is shown at what you paid for it.")
-        );
-
-    for (size_t i = 0; i < m_col_a.size(); ++i) {
-        w_list->InsertColumn(static_cast<long>(i), m_col_a[i].name,
-            m_col_a[i].is_number ? wxLIST_FORMAT_RIGHT : wxLIST_FORMAT_LEFT,
-            FromDIP(m_col_a[i].width)
-        );
-    }
     sortList();
-    fillList();
-    Layout();
+
+    w_title->SetLabelText(page_name(m_page));
+    const double rate = GoldRate::today();
+    w_rate_btn->SetLabelText((rate > 0)
+        ? wxString::Format(_t("24K Gold: %s per gram"), money(rate))
+        : _t("Set Gold Rate")
+    );
+    w_list->doRefreshItems(select_id);
+    this->Layout();
 }
 
 // The three parts, with their totals.
 void GoldPanel::loadAll()
 {
-    m_col_a = {
-        { _t("Part"), 200, false }, { _t("Items"), 80, true },
-        { _t("Put In"), 140, true }, { _t("Value Today"), 140, true },
-        { _t("Gain"), 140, true },
-    };
     double total_in = 0.0, total_value = 0.0;
     auto add = [&](int64 id, int count, double put_in, double value) {
-        m_row_a.push_back({ id, false, {
+        const int icon = (id == PAGE_PLANS) ? GoldList::ICON_PLAN :
+            (id == PAGE_DIGITAL) ? GoldList::ICON_DIGITAL : GoldList::ICON_JEWELLERY;
+        m_row_a.push_back({ id, icon, false, {
             { page_name(id) },
             { wxString::Format("%d", count), static_cast<double>(count) },
             { money(put_in), put_in }, { money(value), value },
             { money(value - put_in), value - put_in }
-        } });
+        }, "", "" });
         total_in    += put_in;
         total_value += value;
     };
@@ -255,20 +332,14 @@ void GoldPanel::loadAll()
     }
     add(PAGE_JEWELLERY, count, put_in, value);
 
-    w_summary->SetLabelText(wxString::Format(
-        _t("Value today: %s     Put in: %s"), money(total_value), money(total_in)
+    w_total->SetLabelText(wxString::Format(
+        _t("Total: %s, Put In: %s, Gain/Loss: %s"),
+        money(total_value), money(total_in), money(total_value - total_in)
     ));
 }
 
 void GoldPanel::loadPlans()
 {
-    m_col_a = {
-        { _t("Plan"), 170, false }, { _t("Jeweller"), 130, false },
-        { _t("Monthly"), 90, true }, { _t("Paid"), 70, true },
-        { _t("Next Due"), 90, false }, { _t("Last Instalment"), 105, false },
-        { _t("Paid In"), 100, true }, { _t("Bonus Added"), 100, true },
-        { _t("Balance"), 100, true }, { _t("Status"), 130, false },
-    };
     const mmDate today = mmDate::today();
     double total = 0.0;
     for (const GoldPlan& plan : GoldPlan::find_all()) {
@@ -293,59 +364,54 @@ void GoldPanel::loadPlans()
 
         const bool has_due = !s.complete && !is_closed;
         const mmDate last_date = plan.due_date(plan.m_months - 1);
-        m_row_a.push_back({ account_d.m_id, is_closed, {
+        const wxString mini = is_closed ? wxString("") : " " + wxString::Format(
+            _t("Left to Pay: %s, Bonus of the Plan: %s"),
+            cash(std::max(plan.m_monthly * plan.m_months - s.paid_in, 0.0)).text,
+            cash(plan.m_bonus).text
+        );
+        const int icon = is_closed ? GoldList::ICON_CLOSED : GoldList::ICON_PLAN;
+        m_row_a.push_back({ account_d.m_id, icon, is_closed, {
             { account_d.m_name }, { account_d.m_held_at }, cash(plan.m_monthly),
             { wxString::Format("%d / %d", s.paid, plan.m_months), static_cast<double>(s.paid) },
             { has_due ? show_date(s.next_due) : wxString(""), has_due ? date_number(s.next_due) : 0.0 },
             { show_date(last_date), date_number(last_date) },
             cash(s.paid_in), cash(s.bonus_in), cash(s.balance), { status }
-        } });
+        }, mini, account_d.m_notes });
     }
-    w_summary->SetLabelText(wxString::Format(_t("Total balance: %s"), money(total)));
+    w_total->SetLabelText(wxString::Format(_t("Total: %s"), money(total)));
 }
 
 void GoldPanel::loadDigital()
 {
-    m_col_a = {
-        { _t("Account"), 190, false }, { _t("Bought From"), 140, false },
-        { _t("Grams"), 100, true }, { _t("Average per Gram"), 120, true },
-        { _t("Cost"), 110, true }, { _t("Value Today"), 110, true },
-        { _t("Gain"), 110, true },
-    };
     double total_grams = 0.0, total_cost = 0.0, total_value = 0.0;
     for (const DigitalGold& gold : DigitalGold::find_all()) {
         const AccountData account_d = *gold.account_n();
         const double held = gold.grams(), cost = gold.cost(), value = gold.value();
         const double average = (held > 0) ? cost / held : 0.0;
-        m_row_a.push_back({ account_d.m_id, account_d.is_closed(), {
+        const int icon = account_d.is_closed() ? GoldList::ICON_CLOSED : GoldList::ICON_DIGITAL;
+        m_row_a.push_back({ account_d.m_id, icon, account_d.is_closed(), {
             { account_d.m_name }, { account_d.m_held_at }, { grams(held), held },
             { money(average), average }, { money(cost), cost }, { money(value), value },
             { money(value - cost), value - cost }
-        } });
+        }, "", account_d.m_notes });
         if (account_d.is_closed())
             continue;
         total_grams += held;
         total_cost  += cost;
         total_value += value;
     }
-    w_summary->SetLabelText(wxString::Format(
-        _t("Value today: %s     Cost: %s     Gold: %s"),
-        money(total_value), money(total_cost), grams(total_grams)
+    w_total->SetLabelText(wxString::Format(
+        _t("Total: %s, Cost: %s, Gain/Loss: %s, Gold: %s"),
+        money(total_value), money(total_cost), money(total_value - total_cost), grams(total_grams)
     ));
 }
 
 void GoldPanel::loadEntries()
 {
-    m_col_a = {
-        { _t("Date"), 100, false }, { _t("Entry"), 180, false },
-        { _t("Grams"), 100, true }, { _t("Rate per Gram"), 110, true },
-        { _t("Amount"), 110, true }, { _t("Account"), 160, false },
-        { _t("Notes"), 220, false },
-    };
     DigitalGold gold;
     gold.m_account_id = m_page;
     if (!gold.account_n()) {
-        w_summary->SetLabelText("");
+        w_total->SetLabelText("");
         return;
     }
     for (const DigitalGold::Entry& entry : gold.entries()) {
@@ -355,33 +421,26 @@ void GoldPanel::loadEntries()
             entry.kind == DigitalGold::KIND_HELD ? _t("Already Held") :
             entry.kind == DigitalGold::KIND_SELL ? _t("Sold") :
                                                    _t("Made: ") + trx_d.m_number;
+        const int icon = (entry.kind == DigitalGold::KIND_MINT)
+            ? GoldList::ICON_JEWELLERY : GoldList::ICON_DIGITAL;
         const bool is_inside = (trx_d.m_account_id == m_page);
-        m_row_a.push_back({ trx_d.m_id, false, {
+        m_row_a.push_back({ trx_d.m_id, icon, false, {
             { show_date(trx_d.m_date()), date_number(trx_d.m_date()) }, { kind }, { grams(entry.grams), entry.grams },
             { money(entry.price), entry.price }, { money(trx_d.m_amount), trx_d.m_amount },
             { is_inside ? wxString("") : AccountModel::instance().get_id_name(trx_d.m_account_id) },
             { trx_d.m_notes }
-        } });
+        }, "", trx_d.m_notes });
     }
-    // the latest first
-    std::reverse(m_row_a.begin(), m_row_a.end());
 
     const double cost = gold.cost(), value = gold.value();
-    w_summary->SetLabelText(wxString::Format(
-        _t("Value today: %s     Cost: %s     Gain: %s     Gold: %s"),
+    w_total->SetLabelText(wxString::Format(
+        _t("Total: %s, Cost: %s, Gain/Loss: %s, Gold: %s"),
         money(value), money(cost), money(value - cost), grams(gold.grams())
     ));
 }
 
 void GoldPanel::loadJewellery()
 {
-    m_col_a = {
-        { _t("Item"), 190, false }, { _t("Date"), 90, false },
-        { _t("Purity"), 65, true }, { _t("Gold Weight"), 100, true },
-        { _t("Cost"), 110, true }, { _t("Value Today"), 110, true },
-        { _t("Gain"), 110, true }, { _t("Status"), 150, false },
-        { _t("Notes"), 200, false },
-    };
     double total_cost = 0.0, total_value = 0.0, total_grams = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
@@ -397,119 +456,164 @@ void GoldPanel::loadJewellery()
         if (piece.is_out())
             status = (piece.m_given ? _t("Given") : _t("Sold")) + " " +
                 show_date(mmDate(piece.m_out_date));
-        m_row_a.push_back({ asset_d.m_id, piece.is_out(), {
+        m_row_a.push_back({ asset_d.m_id, GoldList::ICON_JEWELLERY, piece.is_out(), {
             { asset_d.m_name }, { show_date(asset_d.m_start_date), date_number(asset_d.m_start_date) },
             { GoldPiece::karat_name(piece.m_karat), piece.m_karat },
             { piece.m_weight > 0 ? grams(piece.m_weight) : wxString(""), piece.m_weight },
             { money(cost), cost }, { money(value), value },
             { has_gain ? money(gain) : wxString(""), gain }, { status }, { asset_d.m_notes }
-        } });
+        }, "", asset_d.m_notes });
         if (piece.is_out())
             continue;
         total_cost  += cost;
         total_value += value;
         total_grams += piece.m_weight;
     }
-    w_summary->SetLabelText(wxString::Format(
-        _t("Value today: %s     Cost: %s     Gold weight: %s"),
+    w_total->SetLabelText(wxString::Format(
+        _t("Total: %s, Cost: %s, Gold Weight: %s"),
         money(total_value), money(total_cost), grams(total_grams)
     ));
 }
 
 void GoldPanel::sortList()
 {
-    if (m_sort_col < 0 || m_sort_col >= static_cast<int>(m_col_a.size()))
+    if (w_list->m_sort_col_id.empty())
         return;
-    const size_t col = m_sort_col;
-    std::stable_sort(m_row_a.begin(), m_row_a.end(), [&](const Row& x, const Row& y) {
-        // what is not owned any more stays below
-        if (x.is_dim != y.is_dim)
-            return y.is_dim;
-        const Row& a = m_sort_desc ? y : x;
-        const Row& b = m_sort_desc ? x : y;
-        if (a.cell_a[col].number != b.cell_a[col].number)
-            return a.cell_a[col].number < b.cell_a[col].number;
-        return a.cell_a[col].text.CmpNoCase(b.cell_a[col].text) < 0;
+    const int col = w_list->getSortColId() - 1;
+    auto is_less = [col](const Row& x, const Row& y) {
+        if (col < 0 || col >= static_cast<int>(std::min(x.cell_a.size(), y.cell_a.size())))
+            return false;
+        const Cell& a = x.cell_a[col];
+        const Cell& b = y.cell_a[col];
+        if (a.number != b.number)
+            return a.number < b.number;
+        return a.text.CmpNoCase(b.text) < 0;
+    };
+    std::stable_sort(m_row_a.begin(), m_row_a.end(), is_less);
+    if (!w_list->getSortAsc())
+        std::reverse(m_row_a.begin(), m_row_a.end());
+    // what is not owned any more stays below
+    std::stable_partition(m_row_a.begin(), m_row_a.end(), [](const Row& row) {
+        return !row.is_dim;
     });
 }
 
-void GoldPanel::fillList()
+wxString GoldPanel::buildPage() const
 {
-    const int64 select_id = m_select_id;
-    w_list->DeleteAllItems();
-    for (size_t i = 0; i < m_row_a.size(); ++i) {
-        const Row& row = m_row_a[i];
-        const long item = static_cast<long>(i);
-        w_list->InsertItem(item, row.cell_a[0].text);
-        for (size_t j = 1; j < row.cell_a.size(); ++j) {
-            // notes may have many lines
-            wxString text = row.cell_a[j].text;
-            text.Replace("\n", " ");
-            w_list->SetItem(item, static_cast<int>(j), text);
-        }
-        if (row.is_dim)
-            w_list->SetItemTextColour(item, wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-        w_list->SetItemData(item, item);
-        if (select_id > 0 && row.id == select_id)
-            w_list->SetItemState(item, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
-    }
-    // with only one, there is nothing to choose
-    if (m_row_a.size() == 1)
-        w_list->SetItemState(0, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
-    updateButtons();
+    return w_list->buildPage(page_name(m_page));
+}
+
+const GoldPanel::Row* GoldPanel::row(long item) const
+{
+    return (item >= 0 && item < static_cast<long>(m_row_a.size())) ? &m_row_a[item] : nullptr;
 }
 
 const GoldPanel::Row* GoldPanel::selected() const
 {
-    const long i = w_list->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    return (i >= 0 && i < static_cast<long>(m_row_a.size())) ? &m_row_a[i] : nullptr;
+    return row(w_list->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED));
 }
 
-void GoldPanel::updateButtons()
+wxString GoldPanel::getItem(long item, int col_id) const
+{
+    const Row* row_n = row(item);
+    // the first column is the icon
+    if (!row_n || col_id < 1 || col_id > static_cast<int>(row_n->cell_a.size()))
+        return "";
+    // notes may have many lines
+    wxString text = row_n->cell_a[col_id - 1].text;
+    text.Replace("\n", " ");
+    return text;
+}
+
+bool GoldPanel::isEnabled(const Command& command) const
 {
     const Row* row_n = selected();
-    if (row_n)
-        m_select_id = row_n->id;
-    const bool is_owned = row_n && !row_n->is_dim;
+    if (command.kind == Command::KIND_OPEN)
+        return row_n != nullptr;
 
-    for (const Button& button : m_btn_a) {
-        bool enable = true;
-        switch (button.action) {
-        case GoldAction::PLAN_EDIT:
-        case GoldAction::PLAN_PAY:
-        case GoldAction::PLAN_BONUS:
-        case GoldAction::PLAN_BUY:
-        case GoldAction::PIECE_OUT:
-            enable = is_owned;
-            break;
-        case GoldAction::PIECE_OWNED:
-            enable = row_n && row_n->is_dim;
-            break;
-        case GoldAction::PIECE_EDIT:
-        case GoldAction::PIECE_DELETE:
-        case GoldAction::DIGITAL_DELETE:
-            enable = (row_n != nullptr);
-            break;
-        default:
-            break;
-        }
-        button.btn->Enable(enable);
+    switch (command.action) {
+    case GoldAction::PLAN_EDIT:
+    case GoldAction::PLAN_PAY:
+    case GoldAction::PLAN_BONUS:
+    case GoldAction::PLAN_BUY:
+    case GoldAction::PIECE_OUT:
+        return row_n && !row_n->is_dim;
+    case GoldAction::PIECE_OWNED:
+        return row_n && row_n->is_dim;
+    case GoldAction::PIECE_EDIT:
+    case GoldAction::PIECE_DELETE:
+    case GoldAction::DIGITAL_DELETE:
+        return row_n != nullptr;
+    case GoldAction::DIGITAL_BUY:
+    case GoldAction::DIGITAL_SELL:
+    case GoldAction::DIGITAL_MINT:
+        // the page of an account does not need a selected entry
+        return m_page > 0 || (row_n && !row_n->is_dim);
+    default:
+        return true;
     }
 }
 
-void GoldPanel::run(GoldAction action)
+void GoldPanel::updateBottomPanel()
 {
+    if (!w_info)
+        return;
+    for (const Command& command : m_command_a)
+        command.btn->Enable(isEnabled(command));
+
+    const Row* row_n = selected();
+    w_mini->SetLabelText(row_n ? row_n->mini : wxString(""));
+    wxString info = row_n ? row_n->info : wxString("");
+    if (info.empty())
+        info = m_tip;
+    if (GoldRate::today() <= 0)
+        info = _t("No gold rate yet. Until you add one, gold is shown at what you paid for it.") +
+            "\n" + info;
+    w_info->SetLabelText(info);
+    // the text is wrapped to the width of the panel
+    w_bottom->Layout();
+}
+
+void GoldPanel::showPopupMenu(wxWindow* win, const wxPoint& pos)
+{
+    wxMenu menu;
+    for (size_t i = 0; i < m_command_a.size(); ++i) {
+        const Command& command = m_command_a[i];
+        if (i > 0 && (
+            command.action == GoldAction::PIECE_DELETE ||
+            command.action == GoldAction::DIGITAL_DELETE
+        ))
+            menu.AppendSeparator();
+        menu.Append(static_cast<int>(i) + 1, command.menu);
+        menu.Enable(static_cast<int>(i) + 1, isEnabled(command));
+    }
+    menu.AppendSeparator();
+    const int rate_id = static_cast<int>(m_command_a.size()) + 1;
+    menu.Append(rate_id, _tu("Gold &Rate…"));
+
+    const int i = win->GetPopupMenuSelectionFromUser(menu, pos);
+    if (i == rate_id)
+        w_frame->runGoldAction(GoldAction::RATE, -1);
+    else if (i >= 1 && i < rate_id)
+        runCommand(m_command_a[i - 1]);
+}
+
+void GoldPanel::runCommand(const Command& command)
+{
+    if (command.kind == Command::KIND_OPEN)
+        return onListItemActivated();
+
     const Row* row_n = selected();
     int64 id = row_n ? row_n->id : int64(-1);
-    if (m_page > 0 && action != GoldAction::DIGITAL_DELETE)
+    if (m_page > 0 && command.action != GoldAction::DIGITAL_DELETE)
         id = m_page;
     if (m_page == PAGE_ALL)
         id = -1;
-    w_frame->runGoldAction(action, id);
+    w_frame->runGoldAction(command.action, id);
 }
 
 // Double-click: open the part or the account, or edit the item.
-void GoldPanel::onActivated()
+void GoldPanel::onListItemActivated()
 {
     const Row* row_n = selected();
     if (!row_n)
@@ -523,34 +627,20 @@ void GoldPanel::onActivated()
         wxPostEvent(w_frame, event);
     }
     else if (m_page == PAGE_JEWELLERY)
-        run(GoldAction::PIECE_EDIT);
+        w_frame->runGoldAction(GoldAction::PIECE_EDIT, row_n->id);
 }
 
-// for printing
-wxString GoldPanel::buildPage() const
+// The key Delete. Return false if there is nothing to delete.
+bool GoldPanel::deleteSelected()
 {
-    auto escape = [](wxString text) {
-        text.Replace("&", "&amp;");
-        text.Replace("<", "&lt;");
-        text.Replace(">", "&gt;");
-        text.Replace("\n", "<br>");
-        return text;
-    };
-    wxString html = "<!DOCTYPE html>\n<html><head><meta charset='utf-8'><title>";
-    html << escape(page_name(m_page)) << "</title></head><body><h3>"
-         << escape(page_name(m_page)) << "</h3><p>" << escape(w_summary->GetLabelText())
-         << "</p><table border='1' cellpadding='4' cellspacing='0'><tr>";
-    for (const Column& col : m_col_a)
-        html << "<th>" << escape(col.name) << "</th>";
-    html << "</tr>\n";
-    for (const Row& row : m_row_a) {
-        html << "<tr>";
-        for (size_t j = 0; j < row.cell_a.size(); ++j) {
-            html << (m_col_a[j].is_number ? "<td align='right'>" : "<td>")
-                 << escape(row.cell_a[j].text) << "</td>";
+    for (const Command& command : m_command_a) {
+        if (command.kind == Command::KIND_ACTION && isEnabled(command) && (
+            command.action == GoldAction::PIECE_DELETE ||
+            command.action == GoldAction::DIGITAL_DELETE
+        )) {
+            runCommand(command);
+            return true;
         }
-        html << "</tr>\n";
     }
-    html << "</table></body></html>";
-    return html;
+    return false;
 }

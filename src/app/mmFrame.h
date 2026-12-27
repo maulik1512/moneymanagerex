@@ -252,6 +252,7 @@ private:
     PanelBase*      panelCurrent_     = nullptr;
     wxPanel*        homePanel_        = nullptr;
     wxTreeCtrl*     m_nav_tree_ctrl   = nullptr;
+    int             m_nav_jewellery_img = -1;
     wxMenuBar*      menuBar_          = nullptr;
     wxAuiToolBar*   toolBar_          = nullptr;
     mmTreeItemData* selectedItemData_ = nullptr;
@@ -327,6 +328,7 @@ private:
     void createGoldPage(int64 page);
     void refreshAfterGold();
     void showGoldPopupMenu(int64 page, const wxPoint& pt);
+    void setNavTreeImages();
     wxTreeItemId addNavTreeGold(const wxTreeItemId& root);
     wxTreeItemId findNavTreeItem(const wxTreeItemId& parent, int type, int64 id);
     bool selectNavTreeData(int type, int64 id);

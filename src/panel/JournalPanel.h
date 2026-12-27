@@ -151,6 +151,8 @@ private:
     // shown only for a gold savings plan
     wxBoxSizer*           w_plan_sizer       = nullptr;
     wxStaticText*         w_plan_text        = nullptr;
+    wxGauge*              w_plan_gauge       = nullptr;
+    std::vector<wxButton*> w_plan_btn_a;
     wxStaticText*         w_info_text        = nullptr;
     wxStaticText*         w_mini_text        = nullptr;
 
@@ -210,7 +212,8 @@ private:
     void filterList();
 
     void updateHeader();
-    void createPlanControls(wxSizer* sizer);
+    void createPlanHeader(wxSizer* sizer);
+    void createPlanButtons(wxWindow* win, wxSizer* sizer);
     void updatePlanControls();
     void updateFilter();
     void updateFilterTooltip();

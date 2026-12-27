@@ -835,10 +835,12 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         wxString text = name;
         text.Replace("&", "&amp;");
         text.Replace("<", "&lt;");
-        body += wxString::Format("<tr><td nowrap><a href='%s' oncontextmenu='return false;' target='_blank'>%s</a></td>",
-            link, text
+        wxString sort_key = text;
+        sort_key.Replace("'", "&#39;");
+        body += wxString::Format("<tr><td sorttable_customkey='*%s*' nowrap><a href='%s' oncontextmenu='return false;' target='_blank'>%s</a></td>\n",
+            sort_key, link, text
         );
-        body += "<td class='text-right' nowrap>" + detail + "</td>";
+        body += "<td class='text-right' nowrap>" + detail + "</td>\n";
         body += wxString::Format("<td class='money' sorttable_customkey='%f' colspan='2' nowrap>%s</td></tr>\n",
             value, CurrencyModel::instance().toCurrency(value)
         );
@@ -873,7 +875,7 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         const double value = (gold.value() + cash) * rate;
         m_digital += value;
         add_row("stock:" + account_d.m_id.ToString(), account_d.m_name,
-            wxString::Format("%.4f g", gold.grams()), value
+            CurrencyModel::instance().toString(gold.grams(), nullptr, 4) + " g", value
         );
     }
 
@@ -893,16 +895,23 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         return "";
 
     const wxString id = "GOLD_ACCOUNTS";
-    wxString output = "<div class=\"shadow\"><table class='sortable table'>\n"
-        "<col style='width:45%'><col style='width:22%'><col style='width:33%'>\n<thead><tr><th nowrap>";
-    output += _t("Jewellery &amp; Gold") + "</th><th></th><th class='text-right'>" + _t("Value Today") + "</th>\n";
-    output += "<th nowrap class='text-right sorttable_nosort'><a id='" + id +
-        "_label' onclick=\"toggleTable('" + id + "'); \" href='#" + id +
-        "' oncontextmenu='return false;'>[-]</a></th>\n</tr></thead>\n<tbody id='" + id + "'>\n";
+    wxString title = GoldPanel::page_name(GoldPanel::PAGE_ALL);
+    title.Replace("&", "&amp;");
+    wxString output = R"(<div class="shadow">)";
+    output += "<table class = 'sortable table'>\n";
+    output += R"(<col style="width:50%"><col style="width:25%"><col style="width:25%">)";
+    output += "<thead><tr><th nowrap>\n" + title;
+    output += "</th><th class = 'text-right'>" + _t("Details") + "</th>\n";
+    output += "<th class = 'text-right'>" + _t("Value Today") + "</th>\n";
+    output += wxString::Format("<th nowrap class='text-right sorttable_nosort'><a id='%s_label' onclick=\"toggleTable('%s'); \" href='#%s' oncontextmenu='return false;'>[-]</a></th>\n"
+        , id, id, id);
+    output += "</tr></thead>\n";
+    output += wxString::Format("<tbody id = '%s'>\n", id);
     output += body;
-    output += "</tbody><tfoot><tr class='total'><td>" + _t("Total:") + "</td><td></td><td class='money' colspan='2'>" +
+    output += "</tbody><tfoot><tr class ='total'><td>" + _t("Total:") + "</td>\n<td></td>\n";
+    output += "<td class='money' colspan='2'>" +
         CurrencyModel::instance().toCurrency(m_plans + m_digital + m_jewellery) +
-        "</td></tr></tfoot></table></div>\n";
+        "</td></tr></tfoot></table>\n</div>";
     return output;
 }
 

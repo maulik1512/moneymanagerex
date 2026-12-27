@@ -335,6 +335,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     panel/DashboardPanel.h
     panel/DashboardWidget.cpp
     panel/DashboardWidget.h
+    panel/GoldList.cpp
+    panel/GoldList.h
     panel/GoldPanel.cpp
     panel/GoldPanel.h
     panel/HelpPanel.cpp
