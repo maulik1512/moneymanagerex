@@ -19,6 +19,7 @@
 #pragma once
 
 #include "base/_defs.h"
+#include "base/_types.h"
 
 // Everything the user can do with gold plans, digital gold and jewellery.
 enum class GoldAction
