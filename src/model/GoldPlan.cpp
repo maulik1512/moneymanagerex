@@ -234,10 +234,9 @@ bool GoldPlan::sync_schedule(bool remind) const
     const State s = state();
     const AccountData* acc_n = account_n();
 
-    if (!remind || s.complete || !acc_n || !acc_n->is_open())
+    // without a usual account there is nothing to schedule
+    if (!remind || m_from_account_id <= 0 || s.complete || !acc_n || !acc_n->is_open())
         return sched_id <= 0 || SchedModel::instance().purge_id(sched_id);
-    if (m_from_account_id <= 0)
-        return false;
 
     SchedData sched_d = SchedData();
     if (sched_id > 0)

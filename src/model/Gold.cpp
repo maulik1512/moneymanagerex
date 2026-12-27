@@ -30,6 +30,7 @@
 
 static const wxString s_digital_prefix = "DIGITAL_GOLD_";
 static const wxString s_piece_prefix   = "GOLD_PIECE_";
+static const wxString s_resale_key     = "GOLD_STONE_RESALE";
 static const double   s_gram           = 0.00005;
 
 static bool remove_info(const wxString& key)
@@ -269,18 +270,45 @@ GoldPiece GoldPiece::find(int64 asset_id)
     if (j_doc.HasParseError() || !j_doc.IsObject())
         return piece;
 
-    if (j_doc.HasMember("WEIGHT") && j_doc["WEIGHT"].IsNumber())
-        piece.m_weight = j_doc["WEIGHT"].GetDouble();
-    if (j_doc.HasMember("KARAT") && j_doc["KARAT"].IsNumber())
-        piece.m_karat = j_doc["KARAT"].GetDouble();
-    if (j_doc.HasMember("COST") && j_doc["COST"].IsNumber())
-        piece.m_typed_cost = j_doc["COST"].GetDouble();
-    if (j_doc.HasMember("OUT") && j_doc["OUT"].IsString())
-        piece.m_out_date = wxString::FromUTF8(j_doc["OUT"].GetString());
+    // a piece saved by an earlier version does not have all keys
+    auto read_number = [&j_doc](const char* key, double& value) {
+        if (j_doc.HasMember(key) && j_doc[key].IsNumber())
+            value = j_doc[key].GetDouble();
+    };
+    auto read_text = [&j_doc](const char* key, wxString& text) {
+        if (j_doc.HasMember(key) && j_doc[key].IsString())
+            text = wxString::FromUTF8(j_doc[key].GetString());
+    };
+    read_number("WEIGHT",       piece.m_weight);
+    read_number("GROSS",        piece.m_gross);
+    read_number("KARAT",        piece.m_karat);
+    read_text(  "CATEGORY",     piece.m_category);
+    read_text(  "OWNER",        piece.m_owner);
+    read_number("COST",         piece.m_typed_cost);
+    read_text(  "OUT",          piece.m_out_date);
+    read_text(  "SHOP",         piece.m_shop);
+    read_text(  "BILL_NO",      piece.m_bill_no);
+    read_number("RATE",         piece.m_rate);
+    read_number("DIAMOND_CT",   piece.m_diamond_ct);
+    read_number("DIAMOND_COST", piece.m_diamond_cost);
+    read_number("STONE_CT",     piece.m_stone_ct);
+    read_number("STONE_COST",   piece.m_stone_cost);
+    read_number("MAKING",       piece.m_making);
+    read_number("EXTRA",        piece.m_extra);
+    read_number("DISCOUNT",     piece.m_discount);
+    read_number("GST",          piece.m_gst);
+    read_number("PRICE",        piece.m_price);
+    read_number("TOTAL",        piece.m_total);
+    read_number("OLD_GOLD",     piece.m_old_gold);
     if (j_doc.HasMember("GIVEN") && j_doc["GIVEN"].IsBool())
         piece.m_given = j_doc["GIVEN"].GetBool();
+    if (j_doc.HasMember("GIFT") && j_doc["GIFT"].IsBool()) {
+        piece.m_is_gift = j_doc["GIFT"].GetBool();
+        piece.m_has_origin = true;
+    }
     if (j_doc.HasMember("MINT") && j_doc["MINT"].IsInt64())
         piece.m_mint_trx_id = int64(static_cast<wxLongLong_t>(j_doc["MINT"].GetInt64()));
+    piece.m_is_minted = piece.m_mint_trx_id > 0;
     return piece;
 }
 
@@ -301,17 +329,40 @@ bool GoldPiece::save() const
 {
     StringBuffer json_buffer;
     PrettyWriter<StringBuffer> json_writer(json_buffer);
+    auto write_number = [&json_writer](const char* key, double value) {
+        json_writer.Key(key);
+        json_writer.Double(value);
+    };
+    auto write_text = [&json_writer](const char* key, const wxString& text) {
+        json_writer.Key(key);
+        json_writer.String(text.utf8_str());
+    };
     json_writer.StartObject();
-    json_writer.Key("WEIGHT");
-    json_writer.Double(m_weight);
-    json_writer.Key("KARAT");
-    json_writer.Double(m_karat);
-    json_writer.Key("COST");
-    json_writer.Double(m_typed_cost);
-    json_writer.Key("OUT");
-    json_writer.String(m_out_date.utf8_str());
+    write_number("WEIGHT",       m_weight);
+    write_number("GROSS",        m_gross);
+    write_number("KARAT",        m_karat);
+    write_text(  "CATEGORY",     m_category);
+    write_text(  "OWNER",        m_owner);
+    write_number("COST",         m_typed_cost);
+    write_text(  "OUT",          m_out_date);
+    write_text(  "SHOP",         m_shop);
+    write_text(  "BILL_NO",      m_bill_no);
+    write_number("RATE",         m_rate);
+    write_number("DIAMOND_CT",   m_diamond_ct);
+    write_number("DIAMOND_COST", m_diamond_cost);
+    write_number("STONE_CT",     m_stone_ct);
+    write_number("STONE_COST",   m_stone_cost);
+    write_number("MAKING",       m_making);
+    write_number("EXTRA",        m_extra);
+    write_number("DISCOUNT",     m_discount);
+    write_number("GST",          m_gst);
+    write_number("PRICE",        m_price);
+    write_number("TOTAL",        m_total);
+    write_number("OLD_GOLD",     m_old_gold);
     json_writer.Key("GIVEN");
     json_writer.Bool(m_given);
+    json_writer.Key("GIFT");
+    json_writer.Bool(m_is_gift);
     json_writer.Key("MINT");
     json_writer.Int64(m_mint_trx_id.GetValue());
     json_writer.EndObject();
@@ -327,6 +378,52 @@ bool GoldPiece::remove(int64 asset_id)
     return remove_info(s_piece_prefix + asset_id.ToString());
 }
 
+GoldPiece::Bill GoldPiece::bill() const
+{
+    Bill b;
+    // the gold of a minted piece was paid before; it is not on this bill
+    const bool has_gold = m_karat > 0 && !m_is_minted;
+    const bool is_priced = !has_gold || m_rate > 0;
+    b.gold = has_gold ? m_weight * m_rate : 0.0;
+    b.stones = m_diamond_cost + m_stone_cost;
+    if (b.stones <= 0 && is_priced && m_price > 0 && !m_is_minted)
+        b.stones = std::max(m_price - b.gold - m_making - m_extra, 0.0);
+    b.subtotal  = b.gold + b.stones + m_making + m_extra;
+    b.discount  = std::abs(m_discount);
+    b.taxable   = b.subtotal - b.discount;
+    b.gst       = b.taxable * m_gst / 100.0;
+    b.has_parts = is_priced && b.subtotal > 0;
+
+    const double sum = b.taxable + b.gst;
+    if (m_total > 0)
+        b.total = m_total;
+    else if (b.has_parts && sum > 0) {
+        // up to the next whole number; first to two decimals, because the
+        // multiplications are not exact
+        b.total = std::ceil(std::round(sum * 100.0) / 100.0);
+    }
+    b.is_known = b.total > 0;
+    if (b.has_parts && b.is_known)
+        b.round_off = b.total - sum;
+    return b;
+}
+
+double GoldPiece::stone_value() const
+{
+    return bill().stones * stone_resale() / 100.0;
+}
+
+int GoldPiece::stone_resale()
+{
+    return std::clamp(InfoModel::instance().getInt(s_resale_key, 100), 0, 100);
+}
+
+bool GoldPiece::save_stone_resale(int percent)
+{
+    InfoModel::instance().saveInt(s_resale_key, percent);
+    return stone_resale() == percent;
+}
+
 void GoldPiece::apply_value(
     const AssetData& asset_d, const mmDate& date, std::pair<double, double>& value
 ) {
@@ -337,18 +434,33 @@ void GoldPiece::apply_value(
         value = { 0.0, 0.0 };
         return;
     }
-    // not paid from an account: worth what was typed, until there is a rate
-    if (value.first == 0.0 && value.second == 0.0 && piece.m_typed_cost > 0)
-        value = { piece.m_typed_cost, piece.m_typed_cost };
-    if (piece.m_weight <= 0 || piece.m_karat <= 0)
-        return;
-    const double rate = GoldRate::on(date);
-    if (rate > 0)
-        value.second = piece.m_weight * piece.m_karat / 24.0 * rate;
+    // The asset has only what was paid from accounts. Without a gold rate, and
+    // if it is not gold, the piece is worth its cost.
+    const GoldPiece::Bill b = piece.bill();
+    const bool is_unpaid = (value.first == 0.0 && value.second == 0.0);
+    if (!piece.m_is_gift && (b.is_known || piece.m_old_gold > 0 || is_unpaid)) {
+        const double cost = piece.cost(asset_d);
+        value.second += cost - value.first;
+        value.first = cost;
+    }
+
+    const double stones = b.stones * stone_resale() / 100.0;
+    if (piece.pure_grams() > 0) {
+        const double rate = GoldRate::on(date);
+        if (rate > 0)
+            value.second = piece.gold_value(rate) + stones;
+        else if (piece.m_is_gift && value.second == 0.0)
+            value.second = stones;
+    }
+    else if (b.stones > 0)
+        value.second = stones;
 }
 
-static double linked_sum(const AssetData& asset_d, bool deposits)
+enum LINKED { LINKED_PAID = 0, LINKED_DIGITAL, LINKED_RECEIVED };
+
+static double linked_sum(const AssetData& asset_d, LINKED kind)
 {
+    const bool deposits = (kind == LINKED_RECEIVED);
     double sum = 0.0;
     for (const TrxLinkData& tl_d : TrxLinkModel::instance().find_ref_data_a(
         AssetModel::s_ref_type, asset_d.m_id
@@ -356,6 +468,10 @@ static double linked_sum(const AssetData& asset_d, bool deposits)
         const TrxData* trx_n = TrxModel::instance().get_idN_data_n(tl_d.m_trx_id);
         if (!trx_n || !trx_n->is_valid() || trx_n->is_transfer() ||
             trx_n->is_deposit() != deposits
+        )
+            continue;
+        if (!deposits &&
+            DigitalGold::is_gold(trx_n->m_account_id) != (kind == LINKED_DIGITAL)
         )
             continue;
         const CurrencyData* currency_n = AccountModel::instance().get_id_currency_p(
@@ -368,9 +484,29 @@ static double linked_sum(const AssetData& asset_d, bool deposits)
     return sum;
 }
 
+double GoldPiece::paid_from_accounts(const AssetData& asset_d)
+{
+    return linked_sum(asset_d, LINKED_PAID);
+}
+
+double GoldPiece::digital_cost(const AssetData& asset_d)
+{
+    return linked_sum(asset_d, LINKED_DIGITAL);
+}
+
+double GoldPiece::cost(const AssetData& asset_d) const
+{
+    if (m_is_gift)
+        return 0.0;
+    const Bill b = bill();
+    if (!b.is_known)
+        return paid(asset_d) + m_old_gold;
+    return m_is_minted ? digital_cost(asset_d) + b.total : b.total;
+}
+
 double GoldPiece::paid(const AssetData& asset_d)
 {
-    const double sum = linked_sum(asset_d, false);
+    const double sum = paid_from_accounts(asset_d) + digital_cost(asset_d);
     if (sum > 0)
         return sum;
     const GoldPiece piece = find(asset_d.m_id);
@@ -379,5 +515,5 @@ double GoldPiece::paid(const AssetData& asset_d)
 
 double GoldPiece::sold_for(const AssetData& asset_d)
 {
-    return linked_sum(asset_d, true);
+    return linked_sum(asset_d, LINKED_RECEIVED);
 }

@@ -25,6 +25,7 @@
 #include "_PanelBase.h"
 #include "GoldList.h"
 #include "dialog/GoldDialog.h"
+#include "model/Gold.h"
 
 class mmFrame;
 
@@ -100,6 +101,7 @@ private:
     void loadDigital();
     void loadEntries();
     void loadJewellery();
+    static auto jewellery_info(const AssetData& asset_d, const GoldPiece& piece) -> wxString;
 
     auto row(long item) const -> const Row*;
     auto selected() const -> const Row*;

@@ -81,13 +81,52 @@ struct DigitalGold
 
 struct GoldPiece
 {
+    // What is worked out from the typed fields of a bill. It is never stored.
+    struct Bill
+    {
+        bool   has_parts = false;   // the parts are known, not only the total
+        bool   is_known  = false;   // there is a total
+        double gold      = 0.0;
+        double stones    = 0.0;     // diamonds and other stones
+        double subtotal  = 0.0;
+        double discount  = 0.0;
+        double taxable   = 0.0;
+        double gst       = 0.0;
+        double round_off = 0.0;
+        double total     = 0.0;
+    };
+
     int64    m_asset_id    = -1;
     double   m_weight      = 0.0;    // net gold, in grams
+    double   m_gross       = 0.0;    // with stones, in grams
     double   m_karat       = 0.0;    // 24 is pure; 0 is not gold
-    double   m_typed_cost  = 0.0;    // if it was not paid from an account
+    wxString m_category;             // necklace, ring, etc.
+    wxString m_owner;                // the person it belongs to
+    double   m_typed_cost  = 0.0;    // if there is no bill and no payment
+    bool     m_is_gift     = false;  // received as a gift, or inherited
     wxString m_out_date;             // when it was sold or given; empty if owned
     bool     m_given       = false;
     int64    m_mint_trx_id = -1;     // the digital gold it was made of
+
+    // The bill, as it was typed; 0 or empty if it is not on the bill.
+    wxString m_shop;
+    wxString m_bill_no;
+    double   m_rate         = 0.0;   // per gram, of the purity of the piece
+    double   m_diamond_ct   = 0.0;
+    double   m_diamond_cost = 0.0;
+    double   m_stone_ct     = 0.0;
+    double   m_stone_cost   = 0.0;
+    double   m_making       = 0.0;
+    double   m_extra        = 0.0;   // hallmark, etc.
+    double   m_discount     = 0.0;
+    double   m_gst          = 3.0;   // percent
+    double   m_price        = 0.0;   // before the discount
+    double   m_total        = 0.0;
+    double   m_old_gold     = 0.0;   // given in exchange; it moves no money
+
+    // not stored
+    bool     m_is_minted   = false;  // the bill has only the charges
+    bool     m_has_origin  = false;  // it is known whether it was a gift
 
     // the details of an asset; empty details if nothing was entered
     static auto find(int64 asset_id) -> GoldPiece;
@@ -101,11 +140,28 @@ struct GoldPiece
     bool save() const;
     static bool remove(int64 asset_id);
 
-    // replace the value of the asset by the value of its gold
+    auto bill() const -> Bill;
+    double pure_grams() const { return m_weight * m_karat / 24.0; }
+    double gold_value(double rate_24k) const { return pure_grams() * rate_24k; }
+    // the cost of the stones, or the part of it that they count for
+    double stone_value() const;
+    // The cost, also after it was sold: the total of the bill, or else what was
+    // paid. A piece made of digital gold costs what those grams did cost, and
+    // the charges. A gift has no cost.
+    double cost(const AssetData& asset_d) const;
+
+    // the percentage of the cost that stones count for; one setting for all
+    static int stone_resale();
+    static bool save_stone_resale(int percent);
+
+    // replace the value of the asset by the value of its gold and stones
     static void apply_value(
         const AssetData& asset_d, const mmDate& date, std::pair<double, double>& value
     );
-    // what was paid for it, also after it was sold
+    // money from accounts and gold plans, without the digital gold
+    static double paid_from_accounts(const AssetData& asset_d);
+    static double digital_cost(const AssetData& asset_d);
+    // what was paid or typed, without looking at the bill
     static double paid(const AssetData& asset_d);
     static double sold_for(const AssetData& asset_d);
 };

@@ -19,6 +19,7 @@
 #include "GoldPanel.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "base/_constants.h"
 #include "util/_util.h"
@@ -127,7 +128,7 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_JEWELLERY:
-        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, with the gold rate. What you sold or gave away stays in the list, but it is not counted.");
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, with the gold rate, and by the cost of its stones. Making charges, GST and discount are not a part of the value. What you sold or gave away stays in the list, but it is not counted.");
         m_command_a = {
             { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
@@ -285,18 +286,19 @@ void GoldPanel::refreshList()
 // The three parts, with their totals.
 void GoldPanel::loadAll()
 {
-    double total_in = 0.0, total_value = 0.0;
-    auto add = [&](int64 id, int count, double put_in, double value) {
+    double total_in = 0.0, total_value = 0.0, total_gain = 0.0;
+    auto add = [&](int64 id, int count, double put_in, double value, double gain) {
         const int icon = (id == PAGE_PLANS) ? GoldList::ICON_PLAN :
             (id == PAGE_DIGITAL) ? GoldList::ICON_DIGITAL : GoldList::ICON_JEWELLERY;
         m_row_a.push_back({ id, icon, false, {
             { page_name(id) },
             { wxString::Format("%d", count), static_cast<double>(count) },
             { money(put_in), put_in }, { money(value), value },
-            { money(value - put_in), value - put_in }
+            { money(gain), gain }
         }, "", "" });
         total_in    += put_in;
         total_value += value;
+        total_gain  += gain;
     };
 
     int count = 0;
@@ -310,7 +312,7 @@ void GoldPanel::loadAll()
         put_in += std::min(s.balance, s.paid_in);
         value  += s.balance;
     }
-    add(PAGE_PLANS, count, put_in, value);
+    add(PAGE_PLANS, count, put_in, value, value - put_in);
 
     count = 0; put_in = 0.0; value = 0.0;
     for (const DigitalGold& gold : DigitalGold::find_all()) {
@@ -320,21 +322,28 @@ void GoldPanel::loadAll()
         put_in += gold.cost();
         value  += gold.value();
     }
-    add(PAGE_DIGITAL, count, put_in, value);
+    add(PAGE_DIGITAL, count, put_in, value, value - put_in);
 
     count = 0; put_in = 0.0; value = 0.0;
+    double gain = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
-        if (GoldPiece::find(asset_d.m_id).is_out())
+        const GoldPiece piece = GoldPiece::find(asset_d.m_id);
+        if (piece.is_out())
             continue;
         ++count;
-        put_in += GoldPiece::paid(asset_d);
-        value  += AssetModel::instance().get_data_value(asset_d).second;
+        const double cost = piece.cost(asset_d);
+        const double piece_value = AssetModel::instance().get_data_value(asset_d).second;
+        put_in += cost;
+        value  += piece_value;
+        // a gift has no gain
+        if (cost > 0)
+            gain += piece_value - cost;
     }
-    add(PAGE_JEWELLERY, count, put_in, value);
+    add(PAGE_JEWELLERY, count, put_in, value, gain);
 
     w_total->SetLabelText(wxString::Format(
         _t("Total: %s, Put In: %s, Gain/Loss: %s"),
-        money(total_value), money(total_in), money(total_value - total_in)
+        money(total_value), money(total_in), money(total_gain)
     ));
 }
 
@@ -439,12 +448,94 @@ void GoldPanel::loadEntries()
     ));
 }
 
+// The bill of a piece, how it was paid, and its value today.
+wxString GoldPanel::jewellery_info(const AssetData& asset_d, const GoldPiece& piece)
+{
+    wxString info;
+    wxString line;
+    // the parts of a line are separated by commas or signs
+    auto add = [&line](const wxString& separator, const wxString& text) {
+        line += (line.empty() ? wxString("") : separator) + text;
+    };
+    auto end_line = [&line, &info](const wxString& title) {
+        if (!line.empty())
+            info += (info.empty() ? "" : "\n") + title + line;
+        line = "";
+    };
+    auto carat = [](const wxString& name, double value) {
+        return (value > 0)
+            ? name + " (" + CurrencyModel::instance().toString(value, nullptr, 3) + " ct)"
+            : name;
+    };
+
+    const GoldPiece::Bill b = piece.bill();
+    if (!piece.m_shop.empty())
+        add(", ", _t("Shop") + " " + piece.m_shop);
+    if (!piece.m_bill_no.empty())
+        add(", ", _t("Bill No.") + " " + piece.m_bill_no);
+    if (piece.m_gross > 0)
+        add(", ", _t("Gross Weight") + " " + grams(piece.m_gross));
+    if (piece.m_rate > 0)
+        add(", ", _t("Gold Rate on the Bill") + " " + money(piece.m_rate));
+    end_line("");
+
+    if (b.has_parts) {
+        if (b.gold > 0)
+            add("", _t("Gold") + " " + money(b.gold));
+        if (piece.m_diamond_cost > 0)
+            add(" + ", carat(_t("Diamonds"), piece.m_diamond_ct) + " " + money(piece.m_diamond_cost));
+        if (piece.m_stone_cost > 0)
+            add(" + ", carat(_t("Other Stones"), piece.m_stone_ct) + " " + money(piece.m_stone_cost));
+        if (piece.m_diamond_cost + piece.m_stone_cost <= 0 && b.stones > 0)
+            add(" + ", carat(_t("Stones"), piece.m_diamond_ct + piece.m_stone_ct) + " " + money(b.stones));
+        if (piece.m_making > 0)
+            add(" + ", _t("Making Charges") + " " + money(piece.m_making));
+        if (piece.m_extra > 0)
+            add(" + ", _t("Extra Cost") + " " + money(piece.m_extra));
+        if (b.discount > 0)
+            add("", " - " + _t("Discount") + " " + money(b.discount));
+        if (b.gst != 0)
+            add(" + ", _t("GST") + " " + money(b.gst));
+        if (std::abs(b.round_off) >= s_cent)
+            add("", (b.round_off < 0 ? " - " : " + ") + _t("Round Off") + " " + money(std::abs(b.round_off)));
+    }
+    if (b.is_known)
+        add("", (line.empty() ? wxString("") : wxString(" = ")) + money(b.total));
+    end_line((piece.m_is_minted ? _t("Bill for the Charges") : _t("Bill")) + ": ");
+
+    if (piece.m_is_gift)
+        add("", _t("Gift or Inherited"));
+    else {
+        const double digital = GoldPiece::digital_cost(asset_d);
+        const double paid = GoldPiece::paid_from_accounts(asset_d);
+        if (digital > 0)
+            add(", ", _t("Digital Gold") + " " + money(digital));
+        if (paid > 0)
+            add(", ", _t("From My Accounts") + " " + money(paid));
+        if (piece.m_old_gold > 0)
+            add(", ", _t("Old Gold in Exchange") + " " + money(piece.m_old_gold));
+        const double left = b.is_known ? b.total - paid - piece.m_old_gold : 0.0;
+        if (left >= 1.0)
+            add(", ", _t("Not from My Accounts") + " " + money(left));
+        end_line(_t("Payment") + ": ");
+    }
+    end_line("");
+
+    if (!asset_d.m_notes.empty())
+        info += (info.empty() ? "" : "\n") + asset_d.m_notes;
+    return info;
+}
+
 void GoldPanel::loadJewellery()
 {
-    double total_cost = 0.0, total_value = 0.0, total_grams = 0.0;
+    double total_cost = 0.0, total_value = 0.0, total_gain = 0.0, total_pure = 0.0;
+    const double rate = GoldRate::today();
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
-        const double cost = GoldPiece::paid(asset_d);
+        const double cost = piece.cost(asset_d);
+        const bool has_gold = !piece.is_out() && rate > 0 && piece.pure_grams() > 0;
+        const double gold = has_gold ? piece.gold_value(rate) : 0.0;
+        const double stones = piece.is_out() ? 0.0 : piece.stone_value();
         const double value = piece.is_out()
             ? GoldPiece::sold_for(asset_d)
             : AssetModel::instance().get_data_value(asset_d).second;
@@ -461,17 +552,22 @@ void GoldPanel::loadJewellery()
             { GoldPiece::karat_name(piece.m_karat), piece.m_karat },
             { piece.m_weight > 0 ? grams(piece.m_weight) : wxString(""), piece.m_weight },
             { money(cost), cost }, { money(value), value },
-            { has_gain ? money(gain) : wxString(""), gain }, { status }, { asset_d.m_notes }
-        }, "", asset_d.m_notes });
+            { has_gain ? money(gain) : wxString(""), gain }, { status }, { asset_d.m_notes },
+            { piece.m_category },
+            { has_gold ? money(gold) : wxString(""), gold },
+            { stones > 0 ? money(stones) : wxString(""), stones },
+            { piece.m_shop }, { piece.m_owner }
+        }, "", jewellery_info(asset_d, piece) });
         if (piece.is_out())
             continue;
         total_cost  += cost;
         total_value += value;
-        total_grams += piece.m_weight;
+        total_gain  += gain;
+        total_pure  += piece.pure_grams();
     }
     w_total->SetLabelText(wxString::Format(
-        _t("Total: %s, Cost: %s, Gold Weight: %s"),
-        money(total_value), money(total_cost), grams(total_grams)
+        _t("Total: %s, Cost: %s, Gain/Loss: %s, Pure Gold (24K): %s"),
+        money(total_value), money(total_cost), money(total_gain), grams(total_pure)
     ));
 }
 
