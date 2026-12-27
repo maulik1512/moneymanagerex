@@ -77,8 +77,21 @@ jobs:
           CL: /MP
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -T host=x64 "-DCMAKE_PREFIX_PATH=%CURL_DIR%" -DwxWidgets_USE_REL_AND_DBG=0 -DGETTEXT_MSGFMT_EXECUTABLE=C:/msys64/mingw64/bin/msgfmt.exe -DGETTEXT_MSGMERGE_EXECUTABLE=C:/msys64/mingw64/bin/msgmerge.exe || exit /b 1
-          cmake --build build --config Release -- /maxcpucount /verbosity:minimal /nologo || exit /b 1
+          cmake --build build --config Release -- /maxcpucount /verbosity:minimal /nologo "/flp:errorsonly;logfile=build-errors.txt" || exit /b 1
           cd build && cpack -G ZIP -C Release || exit /b 1
+
+      # Puts the compiler's errors on the public page of the build.
+      - name: Show build errors
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = Get-ChildItem . -Recurse -Filter build-errors.txt | Select-Object -First 1
+          if (-not $log) { return }
+          $lines = @(Get-Content $log.FullName | ForEach-Object { ($_ -replace '\s*\[[^\]]*vcxproj\]\s*$', '').Trim() } | Where-Object { $_ } | Select-Object -Unique -First 150)
+          for ($i = 0; $i -lt $lines.Count; $i += 15) {
+            $part = $lines[$i..([Math]::Min($i + 14, $lines.Count - 1))] -replace '%', '%25'
+            Write-Host ('::error::' + ($part -join '%0A'))
+          }
 
       # An empty mmexini.db3 beside the program keeps its settings in its own folder,
       # away from an installed Money Manager Ex.
