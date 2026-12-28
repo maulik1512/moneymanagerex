@@ -36,6 +36,7 @@
 #include "util/mmTextCtrl.h"
 #include "util/_util.h"
 #include "util/_simple.h"
+#include "util/mmTiming.h"
 
 #include "model/AccountModel.h"
 #include "model/AttachmentModel.h"
@@ -76,6 +77,7 @@ TrxDialog::TrxDialog(
     int64 account_id,
     TrxType type
 ) {
+    mmTiming timing("transaction window: created");
     SetEvtHandlerEnabled(false);
 
     w_dialogBase = new mmTrxDialogBase(this);
@@ -352,6 +354,7 @@ void TrxDialog::onOk(wxCommandEvent& event)
     if (!w_fv_dialog->ValidateCustomValues())
         return;
 
+    mmTiming::start();
     TrxData* trx_n;
     TrxData trx_d;
     if (is_edit()) {

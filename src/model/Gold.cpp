@@ -32,6 +32,52 @@ static const wxString s_digital_prefix = "DIGITAL_GOLD_";
 static const wxString s_piece_prefix   = "GOLD_PIECE_";
 static const wxString s_resale_key     = "GOLD_STONE_RESALE";
 static const double   s_gram           = 0.00005;
+static const std::size_t s_never       = static_cast<std::size_t>(-1);
+
+// -- GoldInfo
+
+// All keys for gold. It is read again after any change of the table, and when
+// another database is opened.
+static const std::map<wxString, wxString>& gold_info()
+{
+    static std::map<wxString, wxString> info_m;
+    static std::size_t change_c = s_never;
+    InfoModel& model = InfoModel::instance();
+    if (change_c != model.change_count()) {
+        info_m.clear();
+        for (const InfoData& info_d : model.find_data_a(
+            TableClause::BEGIN_OR(),
+                InfoCol::WHERE_INFONAME(OP_LK, wxString("GOLD_%")),
+                InfoCol::WHERE_INFONAME(OP_LK, s_digital_prefix + "%"),
+            TableClause::END()
+        ))
+            info_m.emplace(info_d.m_name, info_d.m_value);
+        change_c = model.change_count();
+    }
+    return info_m;
+}
+
+wxString GoldInfo::get(const wxString& key)
+{
+    const auto& info_m = gold_info();
+    const auto it = info_m.find(key);
+    return (it != info_m.end()) ? it->second : wxString("");
+}
+
+std::map<int64, wxString> GoldInfo::find(const wxString& prefix)
+{
+    std::map<int64, wxString> value_m;
+    const auto& info_m = gold_info();
+    for (auto it = info_m.lower_bound(prefix); it != info_m.end(); ++it) {
+        wxString id_str;
+        if (!it->first.StartsWith(prefix, &id_str))
+            break;
+        wxLongLong_t id = 0;
+        if (id_str.ToLongLong(&id))
+            value_m[int64(id)] = it->second;
+    }
+    return value_m;
+}
 
 static bool remove_info(const wxString& key)
 {
@@ -48,17 +94,30 @@ static bool remove_info(const wxString& key)
 
 const wxString GoldRate::SYMBOL = "GOLD 24K";
 
+// The rates by their dates. They are read again after any change of the price
+// history, and when another database is opened.
+static const std::map<wxString, double>& gold_rates()
+{
+    static std::map<wxString, double> rate_m;
+    static std::size_t change_c = s_never;
+    StockHistoryModel& model = StockHistoryModel::instance();
+    if (change_c != model.change_count()) {
+        rate_m.clear();
+        for (const StockHistoryData& sh_d : model.find_data_a(
+            StockHistoryCol::WHERE_SYMBOL(OP_EQ, GoldRate::SYMBOL)
+        ))
+            rate_m[sh_d.m_date.isoDate()] = sh_d.m_price;
+        change_c = model.change_count();
+    }
+    return rate_m;
+}
+
 double GoldRate::on(const mmDate& date)
 {
-    for (const StockHistoryData& sh_d : StockHistoryModel::instance().find_data_a(
-        StockHistoryCol::WHERE_SYMBOL(OP_EQ, SYMBOL),
-        StockHistoryModel::WHERE_DATE(OP_LE, date),
-        TableClause::ORDERBY(StockHistoryCol::NAME_DATE, true),
-        TableClause::LIMIT(1)
-    )) {
-        return sh_d.m_price;
-    }
-    return 0.0;
+    const auto& rate_m = gold_rates();
+    // the first rate after the date; the one before it is wanted
+    auto it = rate_m.upper_bound(date.isoDate());
+    return (it != rate_m.begin()) ? (--it)->second : 0.0;
 }
 
 static bool update_all_digital()
@@ -90,7 +149,7 @@ bool GoldRate::remove(int64 history_id)
 bool DigitalGold::is_gold(int64 account_id)
 {
     return account_id > 0 &&
-        !InfoModel::instance().getRaw(s_digital_prefix + account_id.ToString(), "").empty();
+        !GoldInfo::get(s_digital_prefix + account_id.ToString()).empty();
 }
 
 bool DigitalGold::mark(int64 account_id)
@@ -173,22 +232,15 @@ std::vector<DigitalGold::Entry> DigitalGold::entries() const
     return entry_a;
 }
 
-double DigitalGold::grams() const
+DigitalGold::Held DigitalGold::held() const
 {
-    const StockData* gold_n = stock_n();
-    return gold_n ? gold_n->m_num_shares : 0.0;
-}
-
-double DigitalGold::cost() const
-{
-    const StockData* gold_n = stock_n();
-    return gold_n ? gold_n->m_purchase_value : 0.0;
-}
-
-double DigitalGold::value() const
-{
-    const StockData* gold_n = stock_n();
-    return gold_n ? gold_n->current_value() : 0.0;
+    Held h;
+    if (const StockData* gold_n = stock_n()) {
+        h.grams = gold_n->m_num_shares;
+        h.cost  = gold_n->m_purchase_value;
+        h.value = gold_n->current_value();
+    }
+    return h;
 }
 
 double DigitalGold::available(const mmDate& date) const
@@ -260,9 +312,7 @@ GoldPiece GoldPiece::find(int64 asset_id)
     GoldPiece piece;
     piece.m_asset_id = asset_id;
 
-    const wxString value = InfoModel::instance().getRaw(
-        s_piece_prefix + asset_id.ToString(), ""
-    );
+    const wxString value = GoldInfo::get(s_piece_prefix + asset_id.ToString());
     if (value.empty())
         return piece;
     Document j_doc;
@@ -408,14 +458,11 @@ GoldPiece::Bill GoldPiece::bill() const
     return b;
 }
 
-double GoldPiece::stone_value() const
-{
-    return bill().stones * stone_resale() / 100.0;
-}
-
 int GoldPiece::stone_resale()
 {
-    return std::clamp(InfoModel::instance().getInt(s_resale_key, 100), 0, 100);
+    const wxString value = GoldInfo::get(s_resale_key);
+    const int percent = (!value.empty() && value.IsNumber()) ? wxAtoi(value) : 100;
+    return std::clamp(percent, 0, 100);
 }
 
 bool GoldPiece::save_stone_resale(int percent)
@@ -439,12 +486,12 @@ void GoldPiece::apply_value(
     const GoldPiece::Bill b = piece.bill();
     const bool is_unpaid = (value.first == 0.0 && value.second == 0.0);
     if (!piece.m_is_gift && (b.is_known || piece.m_old_gold > 0 || is_unpaid)) {
-        const double cost = piece.cost(asset_d);
+        const double cost = piece.cost(asset_d, b);
         value.second += cost - value.first;
         value.first = cost;
     }
 
-    const double stones = b.stones * stone_resale() / 100.0;
+    const double stones = piece.stone_value(b);
     if (piece.pure_grams() > 0) {
         const double rate = GoldRate::on(date);
         if (rate > 0)
@@ -456,64 +503,55 @@ void GoldPiece::apply_value(
         value.second = stones;
 }
 
-enum LINKED { LINKED_PAID = 0, LINKED_DIGITAL, LINKED_RECEIVED };
-
-static double linked_sum(const AssetData& asset_d, LINKED kind)
+GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d)
 {
-    const bool deposits = (kind == LINKED_RECEIVED);
-    double sum = 0.0;
+    Linked l;
     for (const TrxLinkData& tl_d : TrxLinkModel::instance().find_ref_data_a(
         AssetModel::s_ref_type, asset_d.m_id
     )) {
         const TrxData* trx_n = TrxModel::instance().get_idN_data_n(tl_d.m_trx_id);
-        if (!trx_n || !trx_n->is_valid() || trx_n->is_transfer() ||
-            trx_n->is_deposit() != deposits
-        )
-            continue;
-        if (!deposits &&
-            DigitalGold::is_gold(trx_n->m_account_id) != (kind == LINKED_DIGITAL)
-        )
+        if (!trx_n || !trx_n->is_valid() || trx_n->is_transfer())
             continue;
         const CurrencyData* currency_n = AccountModel::instance().get_id_currency_p(
             trx_n->m_account_id
         );
+        double& sum = trx_n->is_deposit() ? l.received :
+            DigitalGold::is_gold(trx_n->m_account_id) ? l.digital : l.paid;
         sum += trx_n->m_amount * CurrencyHistoryModel::instance().get_id_date_rate(
             currency_n->m_id, trx_n->m_date()
         );
     }
-    return sum;
-}
-
-double GoldPiece::paid_from_accounts(const AssetData& asset_d)
-{
-    return linked_sum(asset_d, LINKED_PAID);
-}
-
-double GoldPiece::digital_cost(const AssetData& asset_d)
-{
-    return linked_sum(asset_d, LINKED_DIGITAL);
+    return l;
 }
 
 double GoldPiece::cost(const AssetData& asset_d) const
 {
+    return cost(asset_d, bill());
+}
+
+// Read the transactions only if they are needed.
+double GoldPiece::cost(const AssetData& asset_d, const Bill& b) const
+{
     if (m_is_gift)
         return 0.0;
-    const Bill b = bill();
-    if (!b.is_known)
-        return paid(asset_d) + m_old_gold;
-    return m_is_minted ? digital_cost(asset_d) + b.total : b.total;
+    if (b.is_known && !m_is_minted)
+        return b.total;
+    return cost(asset_d, b, linked(asset_d));
 }
 
-double GoldPiece::paid(const AssetData& asset_d)
+double GoldPiece::cost(const AssetData& asset_d, const Bill& b, const Linked& l) const
 {
-    const double sum = paid_from_accounts(asset_d) + digital_cost(asset_d);
+    if (m_is_gift)
+        return 0.0;
+    if (!b.is_known)
+        return paid(asset_d, l) + m_old_gold;
+    return m_is_minted ? l.digital + b.total : b.total;
+}
+
+double GoldPiece::paid(const AssetData& asset_d, const Linked& l) const
+{
+    const double sum = l.paid + l.digital;
     if (sum > 0)
         return sum;
-    const GoldPiece piece = find(asset_d.m_id);
-    return (piece.m_typed_cost > 0) ? piece.m_typed_cost : std::max(asset_d.m_value, 0.0);
-}
-
-double GoldPiece::sold_for(const AssetData& asset_d)
-{
-    return linked_sum(asset_d, LINKED_RECEIVED);
+    return (m_typed_cost > 0) ? m_typed_cost : std::max(asset_d.m_value, 0.0);
 }

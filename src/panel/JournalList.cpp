@@ -34,6 +34,7 @@
 #include "util/mmAttachment.h"
 #include "util/_util.h"
 #include "util/_simple.h"
+#include "util/mmTiming.h"
 
 #include "model/PrefModel.h"
 #include "model/SettingModel.h"
@@ -482,6 +483,7 @@ void JournalList::setColumnsInfo()
 void JournalList::refreshVisualList(bool filter)
 {
     //wxLogDebug("refreshVisualList: %i selected, filter: %d", GetSelectedItemCount(), filter);
+    mmTiming timing("account page: list, with entries and header");
 
     // Grab the selected transactions unless we have freshly pasted transactions
     // in which case use them
@@ -1212,7 +1214,9 @@ bool JournalList::checkTransactionLocked(int64 account_id, mmDate date)
 void JournalList::showTrxDialog(JournalKey journal_key, bool duplicate, TrxType type)
 {
     int rc;
+    mmTiming::start();
     TrxDialog dlg(this, journal_key, duplicate, w_panel->m_account_id, type);
+    dlg.CallAfter([]() { mmTiming::stop("transaction window: opened"); });
     do {
         dlg.reInit(duplicate);
         rc = dlg.ShowModal();
@@ -1221,6 +1225,7 @@ void JournalList::showTrxDialog(JournalKey journal_key, bool duplicate, TrxType 
             m_paste_key_a.push_back(JournalKey(-1, dlg.trx_id()));
             w_panel->mmPlayTransactionSound();
             refreshVisualList();
+            mmTiming::stop("transaction saved and page refreshed");
         }
         m_top_item_n = GetTopItem() + GetCountPerPage() - 1;
     } while (rc == wxID_NEW);

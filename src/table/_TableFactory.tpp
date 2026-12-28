@@ -92,6 +92,7 @@ auto TableFactory<T, D>::add_data_n(Data& data) -> const Data*
         return nullptr;
     }
 
+    ++m_change_c;
     try {
         wxSQLite3Statement stmt = this->m_db->PrepareStatement(this->m_insert_query);
         int64 id = this->newId();
@@ -135,6 +136,7 @@ bool TableFactory<T, D>::add_data_a(DataA& data_a)
 template<typename T, typename D>
 auto TableFactory<T, D>::unsafe_update_data_n(Data* data) -> Data*
 {
+    ++m_change_c;
     try {
         wxSQLite3Statement stmt = this->m_db->PrepareStatement(this->m_update_query);
         data->to_update_stmt(stmt);
@@ -170,6 +172,7 @@ auto TableFactory<T, D>::update_data_n(Data& data) -> const Data*
         return nullptr;
     }
 
+    ++m_change_c;
     try {
         wxSQLite3Statement stmt = this->m_db->PrepareStatement(this->m_update_query);
         data.to_update_stmt(stmt);
@@ -249,6 +252,7 @@ bool TableFactory<T, D>::unsafe_remove_id(const int64 id)
     // first remove id from the cache (this is the inverse order of add/update),
     // such that the cache is always a subset of the database, also in case of error.
     m_cache.remove(id);
+    ++m_change_c;
 
     try {
         wxSQLite3Statement stmt = this->m_db->PrepareStatement(this->m_delete_query);

@@ -139,6 +139,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     util/mmSplitterWindow.h
     util/mmTextCtrl.cpp
     util/mmTextCtrl.h
+    util/mmTiming.cpp
+    util/mmTiming.h
     util/mmToolbarList.cpp
     util/mmToolbarList.h
     util/mmTreeItemData.cpp

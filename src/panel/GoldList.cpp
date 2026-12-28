@@ -53,6 +53,9 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 8, true, _n("Bonus Added"),      100, _FR, true,  false },
         { 9, true, _n("Balance"),          100, _FR, true,  false },
         { 10, true, _n("Status"),          130, _FL, true,  false },
+        // the widths and the order are saved by id: add new columns at the end
+        { 11, true, _n("Gain/Loss"),       100, _FR, true,  false },
+        { 12, true, _n("Profit/Loss"),     160, _FR, true,  false },
     };
     static const std::vector<ListColumnInfo> info_digital = {
         { 0, true, _n("Icon"),             25,  _FL, false, false },
@@ -132,6 +135,8 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     o_sort_prefix  = m_setting_name;
     m_col_info_id  = layout_info(layout);
     m_col_id_nr    = ListColumnInfo::getListId(m_col_info_id);
+    if (layout == LAYOUT_PLANS)
+        m_col_id_nr = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 12, 10 };
     if (layout == LAYOUT_JEWELLERY)
         m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 7, 2, 13, 14, 8, 9 };
     if (layout != LAYOUT_ALL) {

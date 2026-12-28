@@ -25,7 +25,7 @@
 enum class GoldAction
 {
     // id: account of the plan
-    PLAN_NEW, PLAN_EDIT, PLAN_PAY, PLAN_BONUS, PLAN_BUY,
+    PLAN_NEW, PLAN_EDIT, PLAN_PAY, PLAN_BONUS, PLAN_GAIN, PLAN_BUY,
     // id: account of the digital gold; it may be -1 for buy, sell, and mint
     DIGITAL_NEW, DIGITAL_BUY, DIGITAL_SELL, DIGITAL_MINT,
     // id: transaction of the entry

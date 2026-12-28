@@ -150,8 +150,9 @@ private:
     wxStaticText*         w_header_sortOrder = nullptr;
     wxGauge*              w_header_credit    = nullptr;
     wxStaticText*         w_header_balance   = nullptr;
-    // shown only for a gold savings plan
+    // created when a gold savings plan is shown for the first time
     std::unique_ptr<GoldTotals> m_plan_totals;
+    wxSizer*              w_plan_btn_sizer   = nullptr;
     wxGauge*              w_plan_gauge       = nullptr;
     std::vector<wxButton*> w_plan_btn_a;
     wxStaticText*         w_info_text        = nullptr;
@@ -213,8 +214,8 @@ private:
     void filterList();
 
     void updateHeader();
-    void createPlanHeader(wxSizer* sizer);
-    void createPlanButtons(wxWindow* win, wxSizer* sizer);
+    void createPlanHeader();
+    void createPlanButtons();
     void updatePlanControls();
     void updateFilter();
     void updateFilterTooltip();

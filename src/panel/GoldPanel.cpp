@@ -117,7 +117,7 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_PLANS:
-        m_tip = _t("A gold savings plan is a jeweller's monthly plan, kept like a recurring deposit. The jeweller's bonus counts only after you add it.");
+        m_tip = _t("A gold savings plan is a jeweller's monthly plan, kept like a recurring deposit. The jeweller's bonus counts only after you add it. If the final value is higher or lower than the balance, add the gain or loss of the whole plan.");
         m_command_a = {
             { action, GoldAction::PLAN_NEW, _t("&New "), _t("New Gold Savings Plan"), _tu("&New Plan…") },
             open,
@@ -125,6 +125,8 @@ void GoldPanel::createCommands()
                 _t("Pay the next instalment of the selected plan"), _tu("&Pay Instalment…") },
             { action, GoldAction::PLAN_BONUS, _t("Add &Bonus"),
                 _t("Add what the jeweller gives on top of your instalments"), _tu("Add &Bonus…") },
+            { action, GoldAction::PLAN_GAIN, _t("&Gain or Loss"),
+                _t("Enter the final value that the jeweller gives for the whole plan"), _tu("Add &Gain or Loss…") },
             { action, GoldAction::PLAN_BUY, _t("Buy &Jewellery"),
                 _t("Pay for jewellery or a coin with this plan"), _tu("Buy &Jewellery…") },
             { action, GoldAction::PLAN_EDIT, _t("&Edit "), _t("Edit Gold Savings Plan"), _tu("&Edit Plan…") },
@@ -298,14 +300,14 @@ void GoldPanel::loadAll()
     };
 
     int count = 0;
-    double put_in = 0.0, value = 0.0;
+    double put_in = 0.0, value = 0.0, gain = 0.0;
     for (const GoldPlan& plan : GoldPlan::find_all()) {
         if (plan.account_n()->is_closed())
             continue;
         const GoldPlan::State s = plan.state();
         ++count;
-        // the bonus is a gain; used money is not in the plan any more
-        put_in += std::min(s.balance, s.paid_in);
+        // used money is not in the plan any more
+        put_in += s.put_in();
         value  += s.balance;
     }
     add(PAGE_PLANS, count, put_in, value, value - put_in);
@@ -315,13 +317,13 @@ void GoldPanel::loadAll()
         if (gold.account_n()->is_closed())
             continue;
         ++count;
-        put_in += gold.cost();
-        value  += gold.value();
+        const DigitalGold::Held held = gold.held();
+        put_in += held.cost;
+        value  += held.value;
     }
     add(PAGE_DIGITAL, count, put_in, value, value - put_in);
 
     count = 0; put_in = 0.0; value = 0.0;
-    double gain = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
         if (piece.is_out())
@@ -347,7 +349,7 @@ void GoldPanel::loadAll()
 void GoldPanel::loadPlans()
 {
     const mmDate today = mmDate::today();
-    double total = 0.0, total_in = 0.0, total_bonus = 0.0;
+    double total = 0.0, total_in = 0.0, total_profit = 0.0;
     for (const GoldPlan& plan : GoldPlan::find_all()) {
         const AccountData account_d = *plan.account_n();
         const GoldPlan::State s = plan.state();
@@ -366,10 +368,14 @@ void GoldPanel::loadPlans()
         else
             status = _t("Ready to Use");
         if (!is_closed) {
-            total       += s.balance;
-            total_in    += s.paid_in;
-            total_bonus += s.bonus_in;
+            total    += s.balance;
+            total_in += s.paid_in;
         }
+        total_profit += s.profit();
+        // blank until there is a bonus, a gain or a loss
+        const Cell gain = s.has_gain ? cash(s.gain) : Cell();
+        const Cell profit = s.has_profit()
+            ? Cell{ plan.profit_text(s.profit(), s.paid_in), s.profit() } : Cell();
 
         const bool has_due = !s.complete && !is_closed;
         const mmDate last_date = plan.due_date(plan.m_months - 1);
@@ -380,6 +386,8 @@ void GoldPanel::loadPlans()
                 cash(std::max(plan.m_monthly * plan.m_months - s.paid_in, 0.0)).text,
                 cash(plan.m_bonus).text
             );
+        if (s.has_profit())
+            info += (info.empty() ? "" : ", ") + _t("Profit/Loss") + ": " + profit.text;
         if (!account_d.m_notes.empty())
             info += (info.empty() ? "" : "\n") + account_d.m_notes;
         const int icon = is_closed ? GoldList::ICON_CLOSED : GoldList::ICON_PLAN;
@@ -388,13 +396,14 @@ void GoldPanel::loadPlans()
             { wxString::Format("%d / %d", s.paid, plan.m_months), static_cast<double>(s.paid) },
             { has_due ? show_date(s.next_due) : wxString(""), has_due ? date_number(s.next_due) : 0.0 },
             { show_date(last_date), date_number(last_date) },
-            cash(s.paid_in), cash(s.bonus_in), cash(s.balance), { status }
-        }, info });
+            cash(s.paid_in), cash(s.bonus_in), cash(s.balance), { status }, gain, profit
+        }, info, s.has_gain });
     }
     m_totals->show({
         { _t("Balance"), money(total) },
         { _t("Paid In"), money(total_in) },
-        { _t("Bonus Added"), money(total_bonus) }
+        // also what the closed plans have given
+        { _t("Profit/Loss of All Plans"), money(total_profit) }
     });
 }
 
@@ -403,7 +412,8 @@ void GoldPanel::loadDigital()
     double total_grams = 0.0, total_cost = 0.0, total_value = 0.0;
     for (const DigitalGold& gold : DigitalGold::find_all()) {
         const AccountData account_d = *gold.account_n();
-        const double held = gold.grams(), cost = gold.cost(), value = gold.value();
+        const DigitalGold::Held now = gold.held();
+        const double held = now.grams, cost = now.cost, value = now.value;
         const double average = (held > 0) ? cost / held : 0.0;
         const int icon = account_d.is_closed() ? GoldList::ICON_CLOSED : GoldList::ICON_DIGITAL;
         m_row_a.push_back({ account_d.m_id, icon, account_d.is_closed(), {
@@ -463,13 +473,14 @@ void GoldPanel::loadEntries()
         }, trx_d.m_notes });
     }
 
-    const double cost = gold.cost(), value = gold.value();
-    showGoldTotals(value, cost, value - cost, gold.grams());
+    const DigitalGold::Held held = gold.held();
+    showGoldTotals(held.value, held.cost, held.value - held.cost, held.grams);
 }
 
 // The bill of a piece, how it was paid, and its value today.
-wxString GoldPanel::jewellery_info(const AssetData& asset_d, const GoldPiece& piece)
-{
+wxString GoldPanel::jewellery_info(
+    const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Linked& linked
+) {
     wxString info;
     wxString line;
     // the parts of a line are separated by commas or signs
@@ -525,8 +536,8 @@ wxString GoldPanel::jewellery_info(const AssetData& asset_d, const GoldPiece& pi
     if (piece.m_is_gift)
         add("", _t("Gift or Inherited"));
     else {
-        const double digital = GoldPiece::digital_cost(asset_d);
-        const double paid = GoldPiece::paid_from_accounts(asset_d);
+        const double digital = linked.digital;
+        const double paid = linked.paid;
         if (digital > 0)
             add(", ", _t("Digital Gold") + " " + money(digital));
         if (paid > 0)
@@ -552,12 +563,14 @@ void GoldPanel::loadJewellery()
     const double rate = GoldRate::today();
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
-        const double cost = piece.cost(asset_d);
+        const GoldPiece::Bill b = piece.bill();
+        const GoldPiece::Linked linked = GoldPiece::linked(asset_d);
+        const double cost = piece.cost(asset_d, b, linked);
         const bool has_gold = !piece.is_out() && rate > 0 && piece.pure_grams() > 0;
         const double gold = has_gold ? piece.gold_value(rate) : 0.0;
-        const double stones = piece.is_out() ? 0.0 : piece.stone_value();
+        const double stones = piece.is_out() ? 0.0 : piece.stone_value(b);
         const double value = piece.is_out()
-            ? GoldPiece::sold_for(asset_d)
+            ? linked.received
             : AssetModel::instance().get_data_value(asset_d).second;
         // a gift that was received has no cost, so it has no gain
         const bool has_gain = cost > 0 && !piece.m_given;
@@ -577,7 +590,7 @@ void GoldPanel::loadJewellery()
             { has_gold ? money(gold) : wxString(""), gold },
             { stones > 0 ? money(stones) : wxString(""), stones },
             { piece.m_shop }, { piece.m_owner }
-        }, jewellery_info(asset_d, piece) });
+        }, jewellery_info(asset_d, piece, linked) });
         if (piece.is_out())
             continue;
         total_cost  += cost;
@@ -649,6 +662,7 @@ bool GoldPanel::isEnabled(const Command& command) const
     case GoldAction::PLAN_EDIT:
     case GoldAction::PLAN_PAY:
     case GoldAction::PLAN_BONUS:
+    case GoldAction::PLAN_GAIN:
     case GoldAction::PLAN_BUY:
     case GoldAction::PIECE_OUT:
         return row_n && !row_n->is_dim;
@@ -672,10 +686,15 @@ void GoldPanel::updateBottomPanel()
 {
     if (!w_info)
         return;
-    for (const Command& command : m_command_a)
-        command.btn->Enable(isEnabled(command));
-
     const Row* row_n = selected();
+    for (Command& command : m_command_a) {
+        command.btn->Enable(isEnabled(command));
+        if (command.action == GoldAction::PLAN_GAIN && command.kind == Command::KIND_ACTION) {
+            const bool has_gain = row_n && row_n->has_gain;
+            command.menu = has_gain ? _tu("Edit &Gain or Loss…") : _tu("Add &Gain or Loss…");
+            set_button_label(command.btn, has_gain ? _t("Edit Gain or Loss") : _t("Add Gain or Loss"));
+        }
+    }
 
     wxString info = row_n ? row_n->info : wxString("");
     if (info.empty())

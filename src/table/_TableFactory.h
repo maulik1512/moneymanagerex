@@ -37,6 +37,7 @@ public:
 
 protected:
     mmCache<int64, Data> m_cache;
+    std::size_t m_change_c = 0; // changes by this program, also reset_cache()
 
 // -- constructor
 
@@ -56,6 +57,7 @@ public:
     auto import_data_n(Data& data, const int64 id) -> const Data*
     {
         if (id <= 0 || get_idN_data_n(id)) return nullptr;
+        ++m_change_c;
         try {
             wxSQLite3Statement stmt = this->m_db->PrepareStatement(this->m_insert_query);
             data.to_insert_stmt(stmt, id);
@@ -77,7 +79,9 @@ public:
     bool save_data_a(DataA& data);
     bool unsafe_remove_id(const int64 id);
     void preload_cache(int max_size = 1000);
-    void reset_cache() { m_cache.reset(); }
+    void reset_cache() { ++m_change_c; m_cache.reset(); }
+    // Another value than before means that records read earlier may be outdated.
+    auto change_count() const -> std::size_t { return m_change_c; }
     bool cache_empty() const { return m_cache.get_stat().max_size == 0; }
     auto stat_json() const -> const wxString;
     void debug_stat() const;

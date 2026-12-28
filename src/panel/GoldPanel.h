@@ -53,6 +53,7 @@ private:
         bool  is_dim = false;   // not owned any more
         std::vector<Cell> cell_a;   // the columns after the icon
         wxString info;          // shown below the buttons
+        bool has_gain = false;  // a plan with a gain or loss
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
@@ -105,7 +106,9 @@ private:
     void showGoldTotals(
         double value, double cost, double gain, double weight, double pure = 0.0
     );
-    static auto jewellery_info(const AssetData& asset_d, const GoldPiece& piece) -> wxString;
+    static auto jewellery_info(
+        const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Linked& linked
+    ) -> wxString;
 
     auto row(long item) const -> const Row*;
     auto selected() const -> const Row*;

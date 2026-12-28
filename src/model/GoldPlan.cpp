@@ -22,12 +22,16 @@
 #include <cmath>
 
 #include "CategoryModel.h"
+#include "Gold.h"
 #include "InfoModel.h"
 #include "PayeeModel.h"
 #include "SchedModel.h"
 #include "TrxModel.h"
 
 static const wxString s_key_prefix = "GOLD_PLAN_";
+static const wxString s_bonus_name = "Jeweller's Bonus";
+static const wxString s_gain_name  = "Plan Gain";
+static const wxString s_loss_name  = "Plan Loss";
 
 static wxString key_of(int64 account_id)
 {
@@ -81,8 +85,49 @@ static int64 category_id(const wxString& name)
     return model.add_data_n(cat_d) ? cat_d.m_id : int64(-1);
 }
 
+// Return the id of a category under "Gold Savings", or -1. It is not created
+// only to look at a plan.
+static int64 find_category(const wxString& name)
+{
+    const CategoryData* parent_n = CategoryModel::instance().get_key_data_n("Gold Savings", -1);
+    if (!parent_n)
+        return -1;
+    const CategoryData* cat_n = CategoryModel::instance().get_key_data_n(name, parent_n->m_id);
+    return cat_n ? cat_n->m_id : int64(-1);
+}
+
+// The categories that tell what an entry is; -1 if there is none yet. They are
+// the same for all plans, and are looked up again after a change of categories.
+struct PlanCategories
+{
+    int64 bonus = -1;
+    int64 gain  = -1;
+    int64 loss  = -1;
+};
+
+static const PlanCategories& plan_categories()
+{
+    static PlanCategories cat;
+    static std::size_t change_c = static_cast<std::size_t>(-1);
+    CategoryModel& model = CategoryModel::instance();
+    if (change_c != model.change_count()) {
+        cat.bonus = find_category(s_bonus_name);
+        cat.gain  = find_category(s_gain_name);
+        cat.loss  = find_category(s_loss_name);
+        change_c = model.change_count();
+    }
+    return cat;
+}
+
+static bool has_category(const TrxData& trx_d, int64 category_id)
+{
+    return category_id > 0 && !trx_d.is_transfer() && trx_d.m_category_id_n == category_id;
+}
+
 int64 GoldPlan::instalment_category() { return category_id("Instalment"); }
-int64 GoldPlan::bonus_category()      { return category_id("Jeweller's Bonus"); }
+int64 GoldPlan::bonus_category()      { return category_id(s_bonus_name); }
+int64 GoldPlan::gain_category()       { return category_id(s_gain_name); }
+int64 GoldPlan::loss_category()       { return category_id(s_loss_name); }
 int64 GoldPlan::purchase_category()   { return category_id("Jewellery Purchase"); }
 int64 GoldPlan::digital_category()    { return category_id("Digital Gold"); }
 
@@ -100,7 +145,7 @@ bool GoldPlan::find(int64 account_id, GoldPlan& plan)
 {
     if (account_id <= 0)
         return false;
-    const wxString value = InfoModel::instance().getRaw(key_of(account_id), "");
+    const wxString value = GoldInfo::get(key_of(account_id));
     GoldPlan found;
     found.m_account_id = account_id;
     if (value.empty() || !found.account_n() || !plan_from_json(value, found))
@@ -119,19 +164,10 @@ bool GoldPlan::is_plan(int64 account_id)
 std::vector<GoldPlan> GoldPlan::find_all()
 {
     std::vector<GoldPlan> plan_a;
-    for (const InfoData& info_d : InfoModel::instance().find_data_a(
-        InfoCol::WHERE_INFONAME(OP_LK, s_key_prefix + "%")
-    )) {
-        wxString id_str;
-        if (!info_d.m_name.StartsWith(s_key_prefix, &id_str))
-            continue;
-        wxLongLong_t id = 0;
-        if (!id_str.ToLongLong(&id))
-            continue;
-
+    for (const auto& [account_id, value] : GoldInfo::find(s_key_prefix)) {
         GoldPlan plan;
-        plan.m_account_id = int64(id);
-        if (plan.account_n() && plan_from_json(info_d.m_value, plan))
+        plan.m_account_id = account_id;
+        if (plan.account_n() && plan_from_json(value, plan))
             plan_a.push_back(plan);
     }
 
@@ -186,24 +222,21 @@ GoldPlan::State GoldPlan::state() const
     if (!acc_n)
         return s;
 
-    // Do not create the category only to look at a plan.
-    int64 bonus_id = -1;
-    if (const CategoryData* parent_n = CategoryModel::instance().get_key_data_n("Gold Savings", -1)) {
-        const CategoryData* cat_n = CategoryModel::instance().get_key_data_n(
-            "Jeweller's Bonus", parent_n->m_id
-        );
-        if (cat_n)
-            bonus_id = cat_n->m_id;
-    }
-
+    const PlanCategories& cat = plan_categories();
     s.paid_in = acc_n->m_open_balance;
     s.balance = acc_n->m_open_balance;
     for (const TrxData& trx_d : AccountModel::instance().find_id_trx_aBySN(m_account_id)) {
         const double flow = trx_d.account_flow(m_account_id);
         s.balance += flow;
-        if (flow <= 0)
+        if (flow == 0)
             continue;
-        if (trx_d.is_deposit() && bonus_id > 0 && trx_d.m_category_id_n == bonus_id)
+        if (has_category(trx_d, cat.gain) || has_category(trx_d, cat.loss)) {
+            s.gain += flow;
+            s.has_gain = true;
+        }
+        else if (flow < 0)
+            s.used -= flow;
+        else if (has_category(trx_d, cat.bonus))
             s.bonus_in += flow;
         else
             s.paid_in += flow;
@@ -217,6 +250,60 @@ GoldPlan::State GoldPlan::state() const
     return s;
 }
 
+double GoldPlan::State::put_in() const
+{
+    if (used < 0.005)
+        return paid_in;
+    // the same share as the money that is left
+    const double total = balance + used;
+    return (total > 0) ? paid_in * std::clamp(balance / total, 0.0, 1.0) : 0.0;
+}
+
+TrxModel::DataA GoldPlan::gain_entries() const
+{
+    const PlanCategories& cat = plan_categories();
+    TrxModel::DataA trx_a;
+    for (const TrxData& trx_d : AccountModel::instance().find_id_trx_aBySN(m_account_id)) {
+        if (trx_d.account_flow(m_account_id) != 0 &&
+            (has_category(trx_d, cat.gain) || has_category(trx_d, cat.loss))
+        )
+            trx_a.push_back(trx_d);
+    }
+    return trx_a;
+}
+
+int64 GoldPlan::last_account() const
+{
+    int64 account_id = -1;
+    wxString last_date;
+    for (const TrxData& trx_d : AccountModel::instance().find_id_trx_aBySN(m_account_id)) {
+        if (!trx_d.is_transfer() || trx_d.m_to_account_id_n != m_account_id ||
+            trx_d.account_flow(m_account_id) <= 0
+        )
+            continue;
+        const wxString date = trx_d.m_isoDate();
+        if (date >= last_date) {
+            last_date = date;
+            account_id = trx_d.m_account_id;
+        }
+    }
+    return account_id;
+}
+
+wxString GoldPlan::profit_text(double profit, double paid_in) const
+{
+    const bool is_zero = std::abs(profit) < 0.005;
+    wxString text = is_zero ? "" : (profit < 0) ? "-" : "+";
+    text += AccountModel::instance().value_number_currency(
+        *account_n(), is_zero ? 0.0 : std::abs(profit)
+    );
+    if (paid_in > 0)
+        text += wxString::Format(" (%s%.1f%%)",
+            is_zero ? "" : (profit < 0) ? "-" : "+", std::abs(profit) / paid_in * 100.0
+        );
+    return text;
+}
+
 int64 GoldPlan::schedule_id() const
 {
     for (const SchedData& sched_d : SchedModel::instance().find_data_a(
@@ -228,31 +315,24 @@ int64 GoldPlan::schedule_id() const
     return -1;
 }
 
-bool GoldPlan::sync_schedule(bool remind) const
+bool GoldPlan::update_schedule() const
 {
     const int64 sched_id = schedule_id();
+    if (sched_id <= 0)
+        return true;
     const State s = state();
     const AccountData* acc_n = account_n();
 
-    // without a usual account there is nothing to schedule
-    if (!remind || m_from_account_id <= 0 || s.complete || !acc_n || !acc_n->is_open())
-        return sched_id <= 0 || SchedModel::instance().purge_id(sched_id);
+    if (s.complete || !acc_n || !acc_n->is_open())
+        return SchedModel::instance().purge_id(sched_id);
 
-    SchedData sched_d = SchedData();
-    if (sched_id > 0)
-        sched_d = *(SchedModel::instance().get_idN_data_n(sched_id));
-
-    sched_d.m_type            = TrxType(TrxType::e_transfer);
-    sched_d.m_account_id      = m_from_account_id;
-    sched_d.m_to_account_id_n = m_account_id;
-    sched_d.m_category_id_n   = instalment_category();
-    sched_d.m_amount          = m_monthly;
-    sched_d.m_to_amount       = m_monthly;
-    sched_d.m_datetime        = mmDateTime(s.next_due);
-    sched_d.m_due_date        = s.next_due;
-    if (sched_id <= 0)
-        sched_d.m_notes       = _t("Gold savings plan instalment");
-    // keep the mode (manual or automatic) that the user may have selected
+    // keep the account and the mode (manual or automatic), which the user may
+    // have changed
+    SchedData sched_d = *(SchedModel::instance().get_idN_data_n(sched_id));
+    sched_d.m_amount    = m_monthly;
+    sched_d.m_to_amount = m_monthly;
+    sched_d.m_datetime  = mmDateTime(s.next_due);
+    sched_d.m_due_date  = s.next_due;
     sched_d.m_repeat = Repeat(
         sched_d.m_repeat.m_mode,
         RepeatFreq(RepeatFreq::e_1_month),

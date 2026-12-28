@@ -41,6 +41,7 @@
 #include "util/mmNavigatorList.h"
 #include "util/_util.h"
 #include "util/_simple.h"
+#include "util/mmTiming.h"
 
 #include "model/_all.h"
 #include "model/GoldPlan.h"
@@ -251,7 +252,6 @@ void JournalPanel::createControls()
     w_header_credit = new wxGauge(this, wxID_ANY, 100, wxDefaultPosition, wxSize(100,-1));
     sizerHInfo->Add(w_header_credit, g_flagsH);
     sizerVHeader->Add(sizerHInfo, g_flagsBorder1V);
-    createPlanHeader(sizerV);
 
     wxBoxSizer* sizerHCtrl = new wxBoxSizer(wxHORIZONTAL);
     w_range_btn = new wxButton(this, ID_DATE_RANGE_BUTTON);
@@ -417,7 +417,8 @@ void JournalPanel::createControls()
             wxMouseEventHandler(JournalPanel::onButtonRightDown),
             nullptr, this
         );
-        createPlanButtons(panelFooter, sizerHButtons);
+        w_plan_btn_sizer = new wxBoxSizer(wxHORIZONTAL);
+        sizerHButtons->Add(w_plan_btn_sizer);
     }
     else {
         w_restore_btn = new wxButton(panelFooter, wxID_UNDELETE, _t("&Restore "));
@@ -644,6 +645,7 @@ void JournalPanel::saveFilterSettings()
 
 void JournalPanel::filterList()
 {
+    mmTiming timing("account page: load entries");
     bool ignore_future = PrefModel::instance().getIgnoreFutureTransactions();
     mmDate range_start = m_date_range.rangeStartN().value();
     mmDate range_end = m_date_range.rangeEndN().value();
@@ -1020,46 +1022,76 @@ void JournalPanel::filterList()
             w_list->m_journal_xa.push_back(journal_dx);
         }
     }
+    timing.count(w_list->m_journal_xa.size());
 }
 
 // -- methods
 
 // The state of a gold savings plan, below the balance of its account.
-void JournalPanel::createPlanHeader(wxSizer* sizer)
+void JournalPanel::createPlanHeader()
 {
     m_plan_totals = std::make_unique<GoldTotals>(this);
     w_plan_gauge = new wxGauge(this, wxID_ANY, 100,
         wxDefaultPosition, FromDIP(wxSize(100, 16))
     );
     m_plan_totals->sizer()->Add(w_plan_gauge, 0, wxBOTTOM, FromDIP(4));
-    // below the balance, with the same left edge
-    sizer->Add(m_plan_totals->sizer(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 7);
+    // below the balance, which is the first item, with the same left edge
+    GetSizer()->Insert(1, m_plan_totals->sizer(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 7);
     m_plan_totals->hide();
 }
 
 // The actions of a gold savings plan, after the buttons for transactions.
-void JournalPanel::createPlanButtons(wxWindow* win, wxSizer* sizer)
+void JournalPanel::createPlanButtons()
 {
-    auto add = [this, win, sizer](GoldAction action, const wxString& label, const wxString& tip) {
+    wxWindow* win = w_attachment_btn->GetParent();
+    // the Tab key follows the order on the screen
+    auto place = [this](wxButton* btn) {
+        btn->MoveAfterInTabOrder(w_plan_btn_a.empty()
+            ? static_cast<wxWindow*>(w_attachment_btn)
+            : static_cast<wxWindow*>(w_plan_btn_a.back())
+        );
+        w_plan_btn_sizer->Add(btn, 0, wxRIGHT, 2);
+        btn->Hide();
+        w_plan_btn_a.push_back(btn);
+    };
+    auto add = [this, win, place](GoldAction action, const wxString& label, const wxString& tip) {
         wxButton* btn = new wxButton(win, wxID_ANY, label);
         mmToolTip(btn, tip);
         btn->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) {
             w_frame->runGoldAction(action, m_account_id);
         });
-        sizer->Add(btn, 0, wxRIGHT, 2);
-        btn->Hide();
-        w_plan_btn_a.push_back(btn);
+        place(btn);
     };
     add(GoldAction::PLAN_PAY, _t("&Pay Instalment"),
         _t("Pay the next instalment of this gold savings plan")
     );
-    add(GoldAction::PLAN_BONUS, _t("Add &Bonus"),
-        _t("Add what the jeweller gives on top of your instalments")
-    );
     add(GoldAction::PLAN_BUY, _t("Buy &Jewellery"),
         _t("Pay for jewellery or a coin with this plan")
     );
-    add(GoldAction::PLAN_EDIT, _t("Edit P&lan"), _t("Edit Gold Savings Plan"));
+
+    // the others are in a menu, to leave space for the search
+    wxButton* more_btn = new wxButton(win, wxID_ANY, _tu("P&lan…"));
+    mmToolTip(more_btn, _t("Add the bonus, the gain or the loss, or edit the plan"));
+    more_btn->Bind(wxEVT_BUTTON, [this, more_btn](wxCommandEvent&) {
+        GoldPlan plan;
+        if (!GoldPlan::find(m_account_id, plan))
+            return;
+        const std::vector<std::pair<GoldAction, wxString>> item_a = {
+            { GoldAction::PLAN_BONUS, _tu("Add &Bonus…") },
+            { GoldAction::PLAN_GAIN, plan.state().has_gain
+                ? _tu("Edit &Gain or Loss…") : _tu("Add &Gain or Loss…") },
+            { GoldAction::PLAN_EDIT, _tu("&Edit Plan…") }
+        };
+        wxMenu menu;
+        for (size_t i = 0; i < item_a.size(); ++i)
+            menu.Append(static_cast<int>(i) + 1, item_a[i].second);
+        const int i = more_btn->GetPopupMenuSelectionFromUser(
+            menu, wxPoint(0, more_btn->GetSize().GetHeight())
+        );
+        if (i >= 1 && i <= static_cast<int>(item_a.size()))
+            w_frame->runGoldAction(item_a[i - 1].first, m_account_id);
+    });
+    place(more_btn);
 }
 
 void JournalPanel::updatePlanControls()
@@ -1067,14 +1099,21 @@ void JournalPanel::updatePlanControls()
     GoldPlan plan;
     const bool is_plan = isAccount() && GoldPlan::find(m_account_id, plan);
     const bool is_open = is_plan && plan.account_n()->is_open();
-    if (!is_open)
+    if (!m_plan_totals) {
+        if (!is_plan)
+            return;
+        createPlanHeader();
+        createPlanButtons();
+        mmThemeAutoColour(this);
+    }
+    if (!is_plan)
         m_plan_totals->hide();
-    if (!w_plan_btn_a.empty() && w_plan_btn_a[0]->IsShown() != is_open) {
+    if (w_plan_btn_a[0]->IsShown() != is_open) {
         for (wxButton* btn : w_plan_btn_a)
             btn->Show(is_open);
         w_plan_btn_a[0]->GetParent()->Layout();
     }
-    if (!is_open)
+    if (!is_plan)
         return;
 
     const GoldPlan::State s = plan.state();
@@ -1086,7 +1125,9 @@ void JournalPanel::updatePlanControls()
         item_a.push_back({ _t("Bonus Added"),
             wxString::Format(_t("%s of %s"), money(s.bonus_in), money(plan.m_bonus))
         });
-    if (!s.complete)
+    if (s.has_profit())
+        item_a.push_back({ _t("Profit/Loss"), plan.profit_text(s.profit(), s.paid_in) });
+    if (!s.complete && is_open)
         item_a.push_back({ _t("Next Due"), mmGetDateForDisplay(s.next_due.isoDate()) });
     item_a.push_back({ _t("Last Instalment"),
         mmGetDateForDisplay(plan.due_date(plan.m_months - 1).isoDate())
@@ -1101,6 +1142,7 @@ void JournalPanel::updatePlanControls()
 
 void JournalPanel::updateHeader()
 {
+    mmTiming timing("account page: header");
     updatePlanControls();
     w_header_text->SetLabelText(getPanelTitle());
     w_header_credit->Hide();
@@ -1159,6 +1201,7 @@ void JournalPanel::updateHeader()
         }
         w_header_balance->SetLabelText(summary);
     }
+    mmTiming layout_timing("account page: layout");
     this->Layout();
 }
 

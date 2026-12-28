@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include "base/_constants.h"
 #include "util/_simple.h"
@@ -348,7 +349,6 @@ private:
     GoldPlan m_plan;
     bool m_is_new;
     bool m_bonus_typed = false;
-    wxArrayInt64 m_from_id_a;
 
     wxTextCtrl*   w_name_text     = nullptr;
     wxTextCtrl*   w_jeweller_text = nullptr;
@@ -356,9 +356,6 @@ private:
     wxSpinCtrl*   w_months_spin   = nullptr;
     mmTextCtrl*   w_bonus_text    = nullptr;
     mmDatePicker* w_start_picker  = nullptr;
-    mmTextCtrl*   w_already_text  = nullptr;
-    wxChoice*     w_from_choice   = nullptr;
-    wxCheckBox*   w_remind_cb     = nullptr;
 
 public:
     GoldPlanEditDialog(wxWindow* parent_win, const GoldPlan* plan_n);
@@ -426,36 +423,6 @@ void GoldPlanEditDialog::createControls()
         w_start_picker->setValue(start.dateTime());
     }
 
-    add_label(panel, grid, _t("Already Paid (Optional)"));
-    w_already_text = add_amount(panel, grid, currency_n, account_n ? account_n->m_open_balance : 0.0);
-    mmToolTip(w_already_text,
-        _t("The total paid before you added this plan here. Leave it blank for a new plan. It is not taken from any account.")
-    );
-
-    add_label(panel, grid, _t("Usually Paid From (Optional)"));
-    w_from_choice = add_from(panel, grid, m_from_id_a,
-        m_plan.m_from_account_id, m_plan.m_account_id, currency_n->m_id,
-        _t("Different Each Time")
-    );
-    mmToolTip(w_from_choice,
-        _t("You choose the account each time you pay an instalment. This one is only suggested.")
-    );
-
-    w_remind_cb = new wxCheckBox(plan_box.frame, wxID_ANY,
-        _t("Show instalments in Scheduled Transactions")
-    );
-    mmToolTip(w_remind_cb, _t("For this, choose the account you usually pay from"));
-    w_remind_cb->SetValue(m_plan.schedule_id() > 0);
-    plan_box.sizer->Add(w_remind_cb, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
-    auto enable_remind = [this]() {
-        const bool has_from = chosen_id(w_from_choice, m_from_id_a) > 0;
-        if (!has_from)
-            w_remind_cb->SetValue(false);
-        w_remind_cb->Enable(has_from);
-    };
-    enable_remind();
-    w_from_choice->Bind(wxEVT_CHOICE, [enable_remind](wxCommandEvent&) { enable_remind(); });
-
     add_buttons(this, GetSizer());
 
     // Most plans add one instalment: suggest it until the user types a bonus.
@@ -488,20 +455,13 @@ void GoldPlanEditDialog::onOk(wxCommandEvent& WXUNUSED(event))
         return mmErrorDialogs::InvalidName(w_name_text, true);
 
     GoldPlan plan = m_plan;
-    double already = 0.0;
     if (!w_monthly_text->checkValue(plan.m_monthly) ||
-        !check_optional(w_bonus_text, plan.m_bonus) ||
-        !check_optional(w_already_text, already)
+        !check_optional(w_bonus_text, plan.m_bonus)
     )
         return;
     if (plan.m_monthly < s_cent)
         return warn(this, _t("Enter the monthly instalment."));
     plan.m_months = w_months_spin->GetValue();
-    if (already > plan.m_monthly * plan.m_months + s_cent)
-        return warn(this, _t("Already Paid is more than the whole plan."));
-
-    plan.m_from_account_id = chosen_id(w_from_choice, m_from_id_a);
-    const bool remind = w_remind_cb->GetValue() && plan.m_from_account_id > 0;
 
     const mmDate start = mmDate(w_start_picker->GetValue());
     if (!m_is_new) {
@@ -511,6 +471,7 @@ void GoldPlanEditDialog::onOk(wxCommandEvent& WXUNUSED(event))
         }
     }
 
+    // what an earlier version saved as already paid stays in the account
     AccountData account_d = m_is_new ? AccountData() : *m_plan.account_n();
     if (m_is_new) {
         account_d.m_type_ = mmNavigatorList::instance().FindEntry(
@@ -521,13 +482,12 @@ void GoldPlanEditDialog::onOk(wxCommandEvent& WXUNUSED(event))
     account_d.m_name         = name;
     account_d.m_held_at      = jeweller;
     account_d.m_open_date    = start;
-    account_d.m_open_balance = already;
 
     begin_save();
     bool ok = AccountModel::instance().save_data_n(account_d) != nullptr;
     plan.m_account_id = account_d.m_id;
     ok = ok && plan.save();
-    ok = ok && plan.sync_schedule(remind);
+    ok = ok && plan.update_schedule();
     if (!end_save(ok))
         return save_failed(this);
 
@@ -587,9 +547,12 @@ GoldPlanEntryDialog::GoldPlanEntryDialog(
         : m_plan.m_monthly
     );
     if (!m_is_bonus) {
-        add_label(panel, grid, _t("Pay From"));
+        // suggest the account of the last instalment
+        const int64 last_id = m_plan.last_account();
+        add_label(panel, grid, _t("Pay From"), true);
         w_from_choice = add_from(panel, grid, m_from_id_a,
-            m_plan.m_from_account_id, m_plan.m_account_id, account_d.m_currency_id
+            last_id > 0 ? last_id : m_plan.m_from_account_id,
+            m_plan.m_account_id, account_d.m_currency_id
         );
     }
     w_notes_text = add_notes(box);
@@ -611,10 +574,13 @@ void GoldPlanEntryDialog::onOk(wxCommandEvent& WXUNUSED(event))
     if (!is_date_allowed(this, account_d, date))
         return;
 
+    const wxString late = _t("The gain or loss of this plan was added already. This amount is added to the final value.");
     const int64 from_id = chosen_id(w_from_choice, m_from_id_a);
     if (!m_is_bonus) {
         if (from_id <= 0)
             return warn(this, _t("Choose the account you pay from."));
+        if (m_state.has_gain && !confirm(this, late))
+            return;
         if (!can_pay(this, from_id, date, amount))
             return;
         const double left = m_plan.m_monthly * m_plan.m_months - m_state.paid_in;
@@ -624,6 +590,8 @@ void GoldPlanEntryDialog::onOk(wxCommandEvent& WXUNUSED(event))
             return;
     }
     else {
+        if (m_state.has_gain && !confirm(this, late))
+            return;
         if (!m_state.complete && !confirm(this,
             _t("Not all instalments of this plan are paid. The bonus is usually added at the end.")
         ))
@@ -664,7 +632,7 @@ bool GoldPlanEntryDialog::save(const mmDate& date, double amount, int64 from_id)
     trx_d.m_category_id_n   = GoldPlan::instalment_category();
     bool ok = trx_d.m_category_id_n > 0 && TrxModel::instance().save_trx_n(trx_d);
     // the paid instalment must not be asked for again
-    ok = ok && m_plan.sync_schedule(m_plan.schedule_id() > 0);
+    ok = ok && m_plan.update_schedule();
     return end_save(ok);
 }
 
@@ -980,6 +948,216 @@ static double live(const mmTextCtrl* text)
     return (text && text->GetDouble(value)) ? value : 0.0;
 }
 
+// -- GoldPlanGainDialog
+
+// The gain or loss of a whole plan: the difference between the final value,
+// given by the jeweller, and what was put in. Only the difference is recorded.
+class GoldPlanGainDialog : public wxDialog
+{
+private:
+    const GoldPlan m_plan;
+    const GoldPlan::State m_state;
+    const TrxModel::DataA m_entry_a;
+
+    mmDatePicker* w_date_picker  = nullptr;
+    mmTextCtrl*   w_value_text   = nullptr;
+    wxStaticText* w_gain_label   = nullptr;
+    wxStaticText* w_profit_label = nullptr;
+    wxTextCtrl*   w_notes_text   = nullptr;
+
+public:
+    GoldPlanGainDialog(wxWindow* parent_win, const GoldPlan& plan);
+
+private:
+    // the value of the plan without the gain or loss, with what was used
+    double base() const { return m_state.paid_in + m_state.bonus_in; }
+    void updateGain();
+    void onOk(wxCommandEvent& event);
+    void onRemove();
+    // the change of the plan; 0 removes the entry
+    void save(const mmDate& date, double gain);
+    bool isBalanceKept(const mmDate& date, double gain) const;
+};
+
+GoldPlanGainDialog::GoldPlanGainDialog(wxWindow* parent_win, const GoldPlan& plan) :
+    m_plan(plan),
+    m_state(plan.state()),
+    m_entry_a(plan.gain_entries())
+{
+    SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
+    wxDialog::Create(parent_win, wxID_ANY,
+        m_entry_a.empty() ? _t("Add Gain or Loss") : _t("Edit Gain or Loss")
+    );
+    const AccountData account_d = *m_plan.account_n();
+    const CurrencyData* currency_n = AccountModel::instance().get_data_currency_p(account_d);
+    auto add_money = [&account_d](wxWindow* win, wxSizer* sizer, const wxString& text, double value) {
+        set_result(add_result(win, sizer, text),
+            AccountModel::instance().value_number_currency(account_d, value)
+        );
+    };
+    const Box box = add_box(this, add_box_row(this), _t("Result of the Whole Plan"));
+    wxWindow* panel = box.panel;
+    wxFlexGridSizer* grid = box.grid;
+
+    add_fixed(panel, grid, _t("Plan Name"), account_d.m_name);
+    w_date_picker = add_date(panel, grid, _t("Date"));
+    if (!m_entry_a.empty()) {
+        mmDate date = m_entry_a.front().m_date();
+        w_date_picker->setValue(date.dateTime());
+    }
+    add_label(panel, grid, _t("Value Given by the Jeweller"), true);
+    w_value_text = add_amount(panel, grid, currency_n,
+        m_entry_a.empty() ? 0.0 : base() + m_state.gain
+    );
+    mmToolTip(w_value_text, _t("The final value of the whole plan, with the bonus and with what was already used from the plan"));
+
+    add_money(panel, grid, _t("Paid In"), m_state.paid_in);
+    add_money(panel, grid, _t("Bonus Added"), m_state.bonus_in);
+    if (m_state.used >= s_cent)
+        add_money(panel, grid, _t("Already Used"), m_state.used);
+    add_money(panel, grid, m_entry_a.empty()
+        ? _t("Plan Balance") : _t("Plan Balance Without This Entry"),
+        m_state.balance - m_state.gain
+    );
+    w_gain_label   = add_result(panel, grid, _t("Gain or Loss"), true);
+    w_profit_label = add_result(panel, grid, _t("Profit/Loss with Bonus"), true);
+    w_notes_text = add_notes(box, m_entry_a.empty() ? wxString("") : m_entry_a.front().m_notes);
+
+    if (!m_entry_a.empty()) {
+        wxButton* remove_btn = new wxButton(box.frame, wxID_ANY, _t("&Remove Gain or Loss"));
+        mmToolTip(remove_btn, _t("The plan has again only what was put in"));
+        box.sizer->Add(remove_btn, wxSizerFlags(g_flagsV).Center());
+        remove_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onRemove(); });
+    }
+    add_buttons(this, GetSizer());
+    w_value_text->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
+        updateGain();
+        event.Skip();
+    });
+    // a formula is worked out when the field is left
+    w_value_text->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
+        CallAfter(&GoldPlanGainDialog::updateGain);
+        event.Skip();
+    });
+    Bind(wxEVT_BUTTON, &GoldPlanGainDialog::onOk, this, wxID_OK);
+    updateGain();
+    finish_dialog(this);
+    w_value_text->SetFocus();
+}
+
+void GoldPlanGainDialog::updateGain()
+{
+    double value = 0.0;
+    if (!w_value_text->GetDouble(value)) {
+        set_result(w_gain_label, "-");
+        set_result(w_profit_label, "-");
+        return;
+    }
+    const double gain = value - base();
+    const wxString amount = AccountModel::instance().value_number_currency(
+        *m_plan.account_n(), std::abs(gain)
+    );
+    set_result(w_gain_label, std::abs(gain) < s_cent
+        ? wxString(_t("No Difference"))
+        : (gain > 0 ? _t("Gain") : _t("Loss")) + " " + amount
+    );
+    set_result(w_profit_label,
+        m_plan.profit_text(m_state.bonus_in + gain, m_state.paid_in)
+    );
+}
+
+// The balance must not go below zero on any day because of the change.
+bool GoldPlanGainDialog::isBalanceKept(const mmDate& date, double gain) const
+{
+    // date -> change before and after
+    std::map<wxString, std::pair<double, double>> flow_m;
+    for (const TrxData& trx_d : AccountModel::instance().find_id_trx_aBySN(m_plan.m_account_id)) {
+        const double flow = trx_d.account_flow(m_plan.m_account_id);
+        const bool is_entry = std::any_of(m_entry_a.begin(), m_entry_a.end(),
+            [&trx_d](const TrxData& entry_d) { return entry_d.m_id == trx_d.m_id; }
+        );
+        std::pair<double, double>& day = flow_m[trx_d.m_date().isoDate()];
+        day.first += flow;
+        if (!is_entry)
+            day.second += flow;
+    }
+    flow_m[date.isoDate()].second += gain;
+
+    double before = m_plan.account_n()->m_open_balance;
+    double after = before;
+    for (const auto& day : flow_m) {
+        before += day.second.first;
+        after  += day.second.second;
+        if (after < -s_cent && after < before - s_cent)
+            return false;
+    }
+    return true;
+}
+
+void GoldPlanGainDialog::onOk(wxCommandEvent& WXUNUSED(event))
+{
+    double value = 0.0;
+    if (!w_value_text->checkValue(value))
+        return;
+    if (value + s_cent < m_state.used)
+        return warn(this, _t("The final value is less than what was already used from the plan."));
+    const mmDate date = mmDate(w_date_picker->GetValue());
+    if (date > mmDate::today())
+        return warn(this, _t("The date is in the future."));
+    const double gain = std::round((value - base()) * 100.0) / 100.0;
+    save(date, std::abs(gain) < s_cent ? 0.0 : gain);
+}
+
+void GoldPlanGainDialog::onRemove()
+{
+    if (confirm(this, _t("The gain or loss of this plan will be removed.")))
+        save(m_entry_a.front().m_date(), 0.0);
+}
+
+void GoldPlanGainDialog::save(const mmDate& date, double gain)
+{
+    const AccountData account_d = *m_plan.account_n();
+    if (gain != 0 && !is_date_allowed(this, account_d, date))
+        return;
+    for (const TrxData& entry_d : m_entry_a) {
+        if (!is_date_allowed(this, account_d, entry_d.m_date()))
+            return;
+    }
+    if (!isBalanceKept(date, gain))
+        return warn(this, _t("With this change the plan would not have enough money for what was used from it. Check the value and the date."));
+
+    begin_save();
+    bool ok = true;
+    // there is only one entry
+    for (size_t i = (gain != 0) ? 1 : 0; i < m_entry_a.size(); ++i)
+        ok = ok && TrxModel::instance().purge_id(m_entry_a[i].m_id);
+    if (gain != 0) {
+        TrxData trx_d = new_trx(
+            gain > 0 ? TrxType::e_deposit : TrxType::e_withdrawal,
+            date, m_plan.m_account_id, std::abs(gain), clean(w_notes_text)
+        );
+        if (!m_entry_a.empty()) {
+            // keep the other details of the entry
+            const TrxData new_d = trx_d;
+            trx_d = m_entry_a.front();
+            trx_d.m_datetime  = new_d.m_datetime;
+            trx_d.m_type      = new_d.m_type;
+            trx_d.m_amount    = new_d.m_amount;
+            trx_d.m_to_amount = new_d.m_to_amount;
+            trx_d.m_notes     = new_d.m_notes;
+        }
+        trx_d.m_payee_id_n = GoldPlan::payee(
+            account_d.m_held_at.empty() ? account_d.m_name : account_d.m_held_at
+        );
+        trx_d.m_category_id_n = (gain > 0) ? GoldPlan::gain_category() : GoldPlan::loss_category();
+        ok = ok && trx_d.m_payee_id_n > 0 && trx_d.m_category_id_n > 0 &&
+            TrxModel::instance().save_trx_n(trx_d);
+    }
+    if (!end_save(ok))
+        return save_failed(this);
+    EndModal(wxID_OK);
+}
+
 // -- GoldPieceDialog
 
 // Add a piece of jewellery or a coin: bought (also with a gold plan), received
@@ -1087,7 +1265,7 @@ GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
         m_is_linked = !TrxLinkModel::instance().find_ref_data_a(
             AssetModel::s_ref_type, id
         ).empty();
-        m_linked_paid = GoldPiece::paid_from_accounts(m_asset_d);
+        m_linked_paid = GoldPiece::linked(m_asset_d).paid;
     }
     m_piece.m_is_minted = m_piece.m_is_minted || m_mode == MODE_MINT;
 
@@ -1334,7 +1512,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         // these are changed in the accounts
         if (m_piece.m_is_minted)
             show_result(add_result(panel, grid, _t("Cost of the Digital Gold")),
-                true, GoldPiece::digital_cost(m_asset_d)
+                true, GoldPiece::linked(m_asset_d).digital
             );
         show_result(add_result(panel, grid, _t("Paid from My Accounts")), true, m_linked_paid);
     }
@@ -1493,14 +1671,15 @@ bool GoldPieceDialog::checkPlan(const mmDate& date, int64 plan_id, double amount
     if (amount > s.balance + s_cent ||
         amount > AccountModel::instance().get_data_balance_to_date(account_d, date) + s_cent
     ) {
-        warn(this, _t("The plan does not have this much money on this date."));
+        warn(this, _t("The plan does not have this much money on this date. If the jeweller gives more than the balance, first add it with Add Gain or Loss."));
         return false;
     }
     if (!is_date_allowed(this, account_d, date))
         return false;
     if (!s.complete && !confirm(this, _t("Not all instalments of this plan are paid.")))
         return false;
-    return s.bonus_in + s_cent >= plan.m_bonus || confirm(this,
+    // with a gain or loss, the final value is known
+    return s.has_gain || s.bonus_in + s_cent >= plan.m_bonus || confirm(this,
         _t("The jeweller's bonus has not been added. If it pays for this item, add it first.")
     );
 }
@@ -1672,9 +1851,10 @@ bool GoldPieceDialog::saveNew(
         // there is no gain, and no money is left in the account.
         DigitalGold gold;
         gold.m_account_id = gold_id;
-        const double held = gold.grams();
+        const DigitalGold::Held now = gold.held();
+        const double held = now.grams;
         const double cost = (held > 0)
-            ? std::round(gold.cost() * std::min(grams / held, 1.0) * 100.0) / 100.0
+            ? std::round(now.cost * std::min(grams / held, 1.0) * 100.0) / 100.0
             : 0.0;
         TrxData out_d = new_trx(TrxType::e_deposit, date, gold_id, cost, notes);
         out_d.m_payee_id_n    = payee_id;
@@ -1698,7 +1878,7 @@ bool GoldPieceDialog::saveNew(
         AccountData account_d = *plan.account_n();
         account_d.m_status = AccountStatus(AccountStatus::e_closed);
         ok = AccountModel::instance().save_data_n(account_d) != nullptr;
-        ok = ok && plan.sync_schedule(false);
+        ok = ok && plan.update_schedule();
     }
     return end_save(ok);
 }
@@ -2040,7 +2220,7 @@ static bool own_piece_again(wxWindow* win, int64 asset_id)
     piece.m_given    = false;
     AssetData asset_d = *AssetModel::instance().get_idN_data_n(asset_id);
     asset_d.m_status = AssetStatus(AssetStatus::e_open);
-    asset_d.m_value  = GoldPiece::paid(asset_d);
+    asset_d.m_value  = piece.paid(asset_d, GoldPiece::linked(asset_d));
     ok = ok && AssetModel::instance().save_data_n(asset_d) && piece.save();
     if (!end_save(ok)) {
         save_failed(win);
@@ -2122,6 +2302,12 @@ static bool run_plan(wxWindow* win, GoldAction action, const GoldPlan& plan)
         return GoldPlanEntryDialog(win, plan, false).ShowModal() == wxID_OK;
     case GoldAction::PLAN_BONUS:
         return GoldPlanEntryDialog(win, plan, true).ShowModal() == wxID_OK;
+    case GoldAction::PLAN_GAIN:
+        if (s.paid_in + s.bonus_in < s_cent) {
+            warn(win, _t("Nothing was paid into this plan yet."));
+            return false;
+        }
+        return GoldPlanGainDialog(win, plan).ShowModal() == wxID_OK;
     default:
         if (s.balance < s_cent) {
             warn(win, _t("There is no money in this plan."));
@@ -2140,6 +2326,7 @@ bool run_gold_action(wxWindow* win, GoldAction action, int64 id)
     case GoldAction::PLAN_EDIT:
     case GoldAction::PLAN_PAY:
     case GoldAction::PLAN_BONUS:
+    case GoldAction::PLAN_GAIN:
     case GoldAction::PLAN_BUY: {
         GoldPlan plan;
         return GoldPlan::find(id, plan) && run_plan(win, action, plan);

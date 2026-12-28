@@ -42,6 +42,7 @@
 #include "util/mmAttachment.h"
 #include "util/_util.h"
 #include "util/_simple.h"
+#include "util/mmTiming.h"
 
 #include "db/dbcheck.h"
 #include "db/dbupgrade.h"
@@ -923,6 +924,7 @@ wxTreeItemId mmFrame::addNavTreeItem(
 
 void mmFrame::DoRecreateNavTreeControl(bool home_page)
 {
+    mmTiming timing("left tree");
     m_nav_tree_ctrl->SetEvtHandlerEnabled(false);
 
     int acc_size = mmNavigatorList::instance().getNumberOfAccountTypes(); // Call first to guarantee proper init!
@@ -3341,7 +3343,9 @@ void mmFrame::OnNewTransaction(wxCommandEvent& WXUNUSED(event))
         return;
 
     int rc;
+    mmTiming::start();
     TrxDialog dlg(this, JournalKey(), false, gotoAccountID_);
+    dlg.CallAfter([]() { mmTiming::stop("transaction window: opened"); });
     do {
         dlg.reInit(false);
         rc = dlg.ShowModal();
@@ -3353,6 +3357,7 @@ void mmFrame::OnNewTransaction(wxCommandEvent& WXUNUSED(event))
                 createCheckingPage(gotoAccountID_);
                 selectNavTreeItem(account_n->m_name);
             }
+            mmTiming::stop("transaction saved and page refreshed");
         }
     } while (rc == wxID_NEW);
 }
@@ -3681,6 +3686,7 @@ void mmFrame::OnBillsDeposits(wxCommandEvent& WXUNUSED(event))
 
 void mmFrame::createHomePage()
 {
+    mmTiming timing("dashboard");
     StringBuffer json_buffer;
     Writer<StringBuffer> json_writer(json_buffer);
 
@@ -3839,6 +3845,7 @@ void mmFrame::createBudgetingPage(int64 budgetYearID)
 //----------------------------------------------------------------------------
 
 void mmFrame::createCheckingPage(int64 checking_id, const std::vector<int64> &group_ids) {
+    mmTiming timing("account page: total");
     StringBuffer json_buffer;
     Writer<StringBuffer> json_writer(json_buffer);
 
@@ -3879,6 +3886,7 @@ void mmFrame::createCheckingPage(int64 checking_id, const std::vector<int64> &gr
         }
     }
     if (!done) {
+        mmTiming new_timing("account page: new window, with list");
         DoWindowsFreezeThaw(homePanel_);
         if (checking_id >= 1)
             creditDisplayed_ = newCreditDisplayed;
@@ -4064,6 +4072,7 @@ bool mmFrame::selectNavTreeData(int type, int64 id)
 
 void mmFrame::createGoldPage(int64 page)
 {
+    mmTiming timing("gold page");
     GoldPanel* gold_panel = (panelCurrent_ && panelCurrent_->GetId() == mmID_GOLD)
         ? dynamic_cast<GoldPanel*>(panelCurrent_)
         : nullptr;

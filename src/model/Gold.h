@@ -18,6 +18,8 @@
 
 #pragma once
 
+#include <map>
+
 #include "base/_defs.h"
 #include "base/mmDate.h"
 #include "AccountModel.h"
@@ -31,6 +33,16 @@
 //   jewellery    = an Asset of type Jewellery
 // Only the details without a column are stored separately, in INFOTABLE_V1.
 // Values are always calculated; they are never stored.
+
+// The details in INFOTABLE_V1. They are asked for every account and asset, so
+// they are read once and kept until that table is changed.
+struct GoldInfo
+{
+    // the text of a key; empty if there is none
+    static auto get(const wxString& key) -> wxString;
+    // the text of all keys that begin with a prefix, by the id after the prefix
+    static auto find(const wxString& prefix) -> std::map<int64, wxString>;
+};
 
 struct GoldRate
 {
@@ -55,6 +67,14 @@ struct DigitalGold
         KIND    kind  = KIND_BUY;
     };
 
+    // what is in the account now
+    struct Held
+    {
+        double grams = 0.0;
+        double cost  = 0.0;
+        double value = 0.0;
+    };
+
     int64 m_account_id = -1;
 
     static bool is_gold(int64 account_id);
@@ -66,9 +86,9 @@ struct DigitalGold
     // valid entries, in the order of their dates
     auto entries() const -> std::vector<Entry>;
 
-    double grams() const;
-    double cost() const;
-    double value() const;
+    auto held() const -> Held;
+    double grams() const { return held().grams; }
+    double cost() const { return held().cost; }
     // the most that can be taken out on a date without going below zero later
     double available(const mmDate& date) const;
 
@@ -94,6 +114,14 @@ struct GoldPiece
         double gst       = 0.0;
         double round_off = 0.0;
         double total     = 0.0;
+    };
+
+    // the transactions of a piece, in the base currency
+    struct Linked
+    {
+        double paid     = 0.0;  // from accounts and gold plans
+        double digital  = 0.0;  // the cost of the digital gold
+        double received = 0.0;  // when it was sold
     };
 
     int64    m_asset_id    = -1;
@@ -144,11 +172,14 @@ struct GoldPiece
     double pure_grams() const { return m_weight * m_karat / 24.0; }
     double gold_value(double rate_24k) const { return pure_grams() * rate_24k; }
     // the cost of the stones, or the part of it that they count for
-    double stone_value() const;
+    double stone_value() const { return stone_value(bill()); }
+    double stone_value(const Bill& b) const { return b.stones * stone_resale() / 100.0; }
     // The cost, also after it was sold: the total of the bill, or else what was
     // paid. A piece made of digital gold costs what those grams did cost, and
     // the charges. A gift has no cost.
     double cost(const AssetData& asset_d) const;
+    double cost(const AssetData& asset_d, const Bill& b) const;
+    double cost(const AssetData& asset_d, const Bill& b, const Linked& l) const;
 
     // the percentage of the cost that stones count for; one setting for all
     static int stone_resale();
@@ -158,10 +189,7 @@ struct GoldPiece
     static void apply_value(
         const AssetData& asset_d, const mmDate& date, std::pair<double, double>& value
     );
-    // money from accounts and gold plans, without the digital gold
-    static double paid_from_accounts(const AssetData& asset_d);
-    static double digital_cost(const AssetData& asset_d);
+    static auto linked(const AssetData& asset_d) -> Linked;
     // what was paid or typed, without looking at the bill
-    static double paid(const AssetData& asset_d);
-    static double sold_for(const AssetData& asset_d);
+    double paid(const AssetData& asset_d, const Linked& l) const;
 };

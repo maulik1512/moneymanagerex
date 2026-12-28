@@ -872,12 +872,13 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         const double cash = only_today
             ? AccountModel::instance().get_data_balance_to_date(account_d, mmDate::today())
             : AccountModel::instance().get_data_balance(account_d);
-        const double value = (gold.value() + cash) * rate;
+        const DigitalGold::Held held = gold.held();
+        const double value = (held.value + cash) * rate;
         m_digital += value;
         add_row("stock:" + account_d.m_id.ToString(), account_d.m_name,
-            gold.grams() < 0.00005
+            held.grams < 0.00005
                 ? wxString("")
-                : wxString(CurrencyModel::instance().toString(gold.grams(), nullptr, 3) + " g"),
+                : wxString(CurrencyModel::instance().toString(held.grams, nullptr, 3) + " g"),
             value
         );
     }
