@@ -133,15 +133,17 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_JEWELLERY:
-        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, with the gold rate, and by the cost of its stones. Making charges, GST and discount are not a part of the value. What you sold or gave away stays in the list, but it is not counted.");
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, with the gold rate, and by the cost of its stones. Making charges, GST and discount are not a part of the value. What you sold, gave away or melted stays in the list below the others. Only the value of melted jewellery that the shop still owes you is counted.");
         m_command_a = {
             { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
-            { action, GoldAction::PIECE_OUT, _t("&Sell or Give"),
-                _t("Sell the selected item, or give it away"), _tu("&Sell or Give Away…") },
+            { action, GoldAction::PIECE_OUT, _t("&Sell, Give or Melt"),
+                _t("Sell the selected item, give it away, or give it to a shop to be melted"), _tu("&Sell, Give or Melt…") },
             { action, GoldAction::PIECE_OWNED, _t("Mark as &Owned"),
-                _t("Undo a sale or a gift"), _t("Mark as &Owned") },
+                _t("Undo a sale, a gift or a melting"), _t("Mark as &Owned") },
             { action, GoldAction::PIECE_DELETE, _t("&Delete "), _t("Delete Jewellery"), _tu("&Delete Jewellery…") },
+            { action, GoldAction::LISTS, _t("Manage &Lists"),
+                _t("Add, rename or delete jewellery types and shops"), _tu("Manage &Lists…") },
         };
         break;
     default: {
@@ -281,6 +283,15 @@ void GoldPanel::refreshList()
     this->Layout();
 }
 
+// What is still to be paid for a piece, as it is taken off in the totals.
+static double due_today(const AssetData& asset_d, const GoldPiece& piece)
+{
+    if (!piece.m_pay_later)
+        return 0.0;
+    const mmDate today = mmDate::today();
+    return piece.due(piece.bill(), GoldPiece::linked(asset_d, today), today);
+}
+
 // The three parts, with their totals.
 void GoldPanel::loadAll()
 {
@@ -326,16 +337,21 @@ void GoldPanel::loadAll()
     count = 0; put_in = 0.0; value = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
-        if (piece.is_out())
+        // The value of a melted item that is not used yet, and what is still to
+        // be paid, are in the value. They are neither a gain nor a loss.
+        const double piece_value = AssetModel::instance().get_data_value(asset_d).second;
+        value += piece_value;
+        if (piece.is_out()) {
+            put_in += piece_value;
             continue;
+        }
         ++count;
         const double cost = piece.cost(asset_d);
-        const double piece_value = AssetModel::instance().get_data_value(asset_d).second;
-        put_in += cost;
-        value  += piece_value;
+        const double net_cost = cost - due_today(asset_d, piece);
+        put_in += net_cost;
         // a gift has no gain
         if (cost > 0)
-            gain += piece_value - cost;
+            gain += piece_value - net_cost;
     }
     add(PAGE_JEWELLERY, count, put_in, value, gain);
 
@@ -431,7 +447,8 @@ void GoldPanel::loadDigital()
 }
 
 void GoldPanel::showGoldTotals(
-    double value, double cost, double gain, double weight, double pure
+    double value, double cost, double gain, double weight, double pure,
+    const std::vector<GoldTotals::Item>& more_a
 ) {
     std::vector<GoldTotals::Item> item_a = {
         { _t("Value Today"), money(value) },
@@ -444,6 +461,7 @@ void GoldPanel::showGoldTotals(
         item_a.push_back({ _t("Gold Weight"), weight_text });
     if (!pure_text.empty())
         item_a.push_back({ _t("Pure Gold (24K)"), pure_text });
+    item_a.insert(item_a.end(), more_a.begin(), more_a.end());
     m_totals->show(item_a);
 }
 
@@ -542,14 +560,36 @@ wxString GoldPanel::jewellery_info(
             add(", ", _t("Digital Gold") + " " + money(digital));
         if (paid > 0)
             add(", ", _t("From My Accounts") + " " + money(paid));
+        for (const GoldPiece::Melt& melt : piece.m_melt_a) {
+            const AssetData* melted_n = AssetModel::instance().get_idN_data_n(melt.m_asset_id);
+            add(", ", _t("Melted") + " " + (melted_n ? melted_n->m_name : wxString("?")) +
+                " " + money(melt.m_amount)
+            );
+        }
         if (piece.m_old_gold > 0)
             add(", ", _t("Old Gold in Exchange") + " " + money(piece.m_old_gold));
-        const double left = b.is_known ? b.total - paid - piece.m_old_gold : 0.0;
-        if (left >= 1.0)
+        const double left = piece.left(b, linked);
+        if (piece.m_pay_later && left >= s_cent)
+            add(", ", _t("Left to Pay") + " " + money(left));
+        else if (left >= 1.0)
             add(", ", _t("Not from My Accounts") + " " + money(left));
         end_line(_t("Payment") + ": ");
     }
     end_line("");
+
+    if (piece.m_is_melted) {
+        add("", _t("Value Given by the Shop") + " " + money(piece.m_melt_value));
+        if (!piece.m_melt_shop.empty())
+            add(", ", _t("Shop") + " " + piece.m_melt_shop);
+        for (const GoldPiece::Melt& use : GoldPiece::uses(asset_d.m_id)) {
+            const AssetData* used_n = AssetModel::instance().get_idN_data_n(use.m_asset_id);
+            add(", ", _t("Used for") + " " + (used_n ? used_n->m_name : wxString("?")) +
+                " " + money(use.m_amount)
+            );
+        }
+        add(", ", _t("Melted Balance") + " " + money(piece.melted_left()));
+        end_line(_t("Melted") + ": ");
+    }
 
     if (!asset_d.m_notes.empty())
         info += (info.empty() ? "" : "\n") + asset_d.m_notes;
@@ -560,6 +600,7 @@ void GoldPanel::loadJewellery()
 {
     double total_cost = 0.0, total_value = 0.0, total_gain = 0.0;
     double total_grams = 0.0, total_pure = 0.0;
+    double total_due = 0.0, total_melted = 0.0;
     const double rate = GoldRate::today();
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
@@ -569,17 +610,22 @@ void GoldPanel::loadJewellery()
         const bool has_gold = !piece.is_out() && rate > 0 && piece.pure_grams() > 0;
         const double gold = has_gold ? piece.gold_value(rate) : 0.0;
         const double stones = piece.is_out() ? 0.0 : piece.stone_value(b);
-        const double value = piece.is_out()
-            ? linked.received
-            : AssetModel::instance().get_data_value(asset_d).second;
+        // what is still to be paid does not change the value of the piece
+        const double due = due_today(asset_d, piece);
+        const double melted_left = piece.melted_left(mmDate::today());
+        const double value =
+            piece.m_is_melted ? piece.m_melt_value :
+            piece.is_out()    ? linked.received :
+            AssetModel::instance().get_data_value(asset_d).second + due;
         // a gift that was received has no cost, so it has no gain
         const bool has_gain = cost > 0 && !piece.m_given;
         const double gain = has_gain ? value - cost : 0.0;
 
         wxString status = _t("Owned");
         if (piece.is_out())
-            status = (piece.m_given ? _t("Given") : _t("Sold")) + " " +
-                show_date(mmDate(piece.m_out_date));
+            status = (
+                piece.m_is_melted ? _t("Melted") : piece.m_given ? _t("Given") : _t("Sold")
+            ) + " " + show_date(mmDate(piece.m_out_date));
         m_row_a.push_back({ asset_d.m_id, GoldList::ICON_JEWELLERY, piece.is_out(), {
             { asset_d.m_name }, { show_date(asset_d.m_start_date), date_number(asset_d.m_start_date) },
             { GoldPiece::karat_name(piece.m_karat), piece.m_karat },
@@ -589,8 +635,12 @@ void GoldPanel::loadJewellery()
             { piece.m_category },
             { has_gold ? money(gold) : wxString(""), gold },
             { stones > 0 ? money(stones) : wxString(""), stones },
-            { piece.m_shop }, { piece.m_owner }
-        }, jewellery_info(asset_d, piece, linked) });
+            { piece.m_shop }, { piece.m_owner },
+            { due > 0 ? money(due) : wxString(""), due },
+            { melted_left > 0 ? money(melted_left) : wxString(""), melted_left }
+        }, jewellery_info(asset_d, piece, linked), false, piece.m_is_melted });
+        total_due    += due;
+        total_melted += melted_left;
         if (piece.is_out())
             continue;
         total_cost  += cost;
@@ -599,7 +649,17 @@ void GoldPanel::loadJewellery()
         total_grams += piece.m_weight;
         total_pure  += piece.pure_grams();
     }
-    showGoldTotals(total_value, total_cost, total_gain, total_grams, total_pure);
+    // how the value of the jewellery becomes the value in all other totals
+    std::vector<GoldTotals::Item> more_a;
+    if (total_due > 0)
+        more_a.push_back({ _t("Left to Pay"), money(total_due) });
+    if (total_melted > 0)
+        more_a.push_back({ _t("Melted Balance"), money(total_melted) });
+    if (!more_a.empty())
+        more_a.push_back({
+            _t("Counted in Total Worth"), money(total_value + total_melted - total_due)
+        });
+    showGoldTotals(total_value, total_cost, total_gain, total_grams, total_pure, more_a);
 }
 
 void GoldPanel::sortList()
@@ -664,8 +724,9 @@ bool GoldPanel::isEnabled(const Command& command) const
     case GoldAction::PLAN_BONUS:
     case GoldAction::PLAN_GAIN:
     case GoldAction::PLAN_BUY:
-    case GoldAction::PIECE_OUT:
         return row_n && !row_n->is_dim;
+    case GoldAction::PIECE_OUT:
+        return row_n && (!row_n->is_dim || row_n->is_melted);
     case GoldAction::PIECE_OWNED:
         return row_n && row_n->is_dim;
     case GoldAction::PIECE_EDIT:
@@ -693,6 +754,11 @@ void GoldPanel::updateBottomPanel()
             const bool has_gain = row_n && row_n->has_gain;
             command.menu = has_gain ? _tu("Edit &Gain or Loss…") : _tu("Add &Gain or Loss…");
             set_button_label(command.btn, has_gain ? _t("Edit Gain or Loss") : _t("Add Gain or Loss"));
+        }
+        if (command.action == GoldAction::PIECE_OUT) {
+            const bool is_melted = row_n && row_n->is_melted;
+            command.menu = is_melted ? _tu("Edit &Melting…") : _tu("&Sell, Give or Melt…");
+            set_button_label(command.btn, is_melted ? _t("Edit Melting") : _t("Sell, Give or Melt"));
         }
     }
 

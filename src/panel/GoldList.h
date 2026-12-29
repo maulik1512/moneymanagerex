@@ -52,6 +52,8 @@ public:
 private:
     // rows of what is not owned any more
     wxSharedPtr<wxListItemAttr> w_dim_attr1, w_dim_attr2;
+    // melted jewellery
+    wxSharedPtr<wxListItemAttr> w_melted_attr1, w_melted_attr2;
 
     GoldPanel* w_panel = nullptr;
 

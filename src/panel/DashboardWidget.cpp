@@ -889,7 +889,8 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         if (!GoldPiece::find(asset_d.m_id).is_out())
             ++count;
     }
-    if (count > 0)
+    // also the value of melted jewellery, and what is still to be paid
+    if (count > 0 || std::abs(m_jewellery) >= 0.005)
         add_row(wxString::Format("gold:%d", static_cast<int>(GoldPanel::PAGE_JEWELLERY)),
             _t("Jewellery"),
             wxString::Format(wxPLURAL("%d item", "%d items", count), count), m_jewellery

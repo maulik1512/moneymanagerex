@@ -31,6 +31,9 @@
 static const wxString s_digital_prefix = "DIGITAL_GOLD_";
 static const wxString s_piece_prefix   = "GOLD_PIECE_";
 static const wxString s_resale_key     = "GOLD_STONE_RESALE";
+static const wxString s_types_key      = "GOLD_TYPES";
+static const wxString s_shops_key      = "GOLD_SHOPS";
+static const double   s_cent           = 0.005;
 static const double   s_gram           = 0.00005;
 static const std::size_t s_never       = static_cast<std::size_t>(-1);
 
@@ -307,12 +310,10 @@ bool DigitalGold::update(int64 stock_id)
 
 // -- GoldPiece
 
-GoldPiece GoldPiece::find(int64 asset_id)
+static GoldPiece parse_piece(int64 asset_id, const wxString& value)
 {
     GoldPiece piece;
     piece.m_asset_id = asset_id;
-
-    const wxString value = GoldInfo::get(s_piece_prefix + asset_id.ToString());
     if (value.empty())
         return piece;
     Document j_doc;
@@ -359,6 +360,70 @@ GoldPiece GoldPiece::find(int64 asset_id)
     if (j_doc.HasMember("MINT") && j_doc["MINT"].IsInt64())
         piece.m_mint_trx_id = int64(static_cast<wxLongLong_t>(j_doc["MINT"].GetInt64()));
     piece.m_is_minted = piece.m_mint_trx_id > 0;
+
+    if (j_doc.HasMember("LATER") && j_doc["LATER"].IsBool())
+        piece.m_pay_later = j_doc["LATER"].GetBool();
+    if (j_doc.HasMember("MELT") && j_doc["MELT"].IsBool())
+        piece.m_is_melted = j_doc["MELT"].GetBool() && piece.is_out();
+    read_number("MELT_VALUE",   piece.m_melt_value);
+    read_text(  "MELT_SHOP",    piece.m_melt_shop);
+    if (j_doc.HasMember("MELTED") && j_doc["MELTED"].IsArray()) {
+        const auto& j_array = j_doc["MELTED"];
+        for (auto it = j_array.Begin(); it != j_array.End(); ++it) {
+            if (!it->IsObject() ||
+                !it->HasMember("ID")     || !(*it)["ID"].IsInt64() ||
+                !it->HasMember("AMOUNT") || !(*it)["AMOUNT"].IsNumber() ||
+                !it->HasMember("DATE")   || !(*it)["DATE"].IsString()
+            )
+                continue;
+            GoldPiece::Melt melt;
+            melt.m_asset_id = int64(static_cast<wxLongLong_t>((*it)["ID"].GetInt64()));
+            melt.m_amount   = (*it)["AMOUNT"].GetDouble();
+            melt.m_date     = wxString::FromUTF8((*it)["DATE"].GetString());
+            piece.m_melt_a.push_back(melt);
+        }
+    }
+    return piece;
+}
+
+struct PieceCache
+{
+    std::map<int64, GoldPiece> piece_m;
+    // melted piece -> the pieces that were paid with it
+    std::map<int64, std::vector<GoldPiece::Melt>> use_m;
+};
+
+// All pieces with details. They are read again after any change of INFOTABLE_V1.
+static const PieceCache& gold_pieces()
+{
+    static PieceCache cache;
+    static std::size_t change_c = s_never;
+    const std::size_t new_change_c = InfoModel::instance().change_count();
+    if (change_c != new_change_c) {
+        cache.piece_m.clear();
+        cache.use_m.clear();
+        for (const auto& info : GoldInfo::find(s_piece_prefix)) {
+            const GoldPiece piece = parse_piece(info.first, info.second);
+            for (const GoldPiece::Melt& melt : piece.m_melt_a) {
+                GoldPiece::Melt use = melt;
+                use.m_asset_id = info.first;
+                cache.use_m[melt.m_asset_id].push_back(use);
+            }
+            cache.piece_m.emplace(info.first, piece);
+        }
+        change_c = new_change_c;
+    }
+    return cache;
+}
+
+GoldPiece GoldPiece::find(int64 asset_id)
+{
+    const auto& piece_m = gold_pieces().piece_m;
+    const auto it = piece_m.find(asset_id);
+    if (it != piece_m.end())
+        return it->second;
+    GoldPiece piece;
+    piece.m_asset_id = asset_id;
     return piece;
 }
 
@@ -415,6 +480,27 @@ bool GoldPiece::save() const
     json_writer.Bool(m_is_gift);
     json_writer.Key("MINT");
     json_writer.Int64(m_mint_trx_id.GetValue());
+    json_writer.Key("LATER");
+    json_writer.Bool(m_pay_later);
+    if (!m_melt_a.empty()) {
+        json_writer.Key("MELTED");
+        json_writer.StartArray();
+        for (const Melt& melt : m_melt_a) {
+            json_writer.StartObject();
+            json_writer.Key("ID");
+            json_writer.Int64(melt.m_asset_id.GetValue());
+            write_number("AMOUNT", melt.m_amount);
+            write_text("DATE", melt.m_date);
+            json_writer.EndObject();
+        }
+        json_writer.EndArray();
+    }
+    if (m_is_melted) {
+        json_writer.Key("MELT");
+        json_writer.Bool(true);
+        write_number("MELT_VALUE", m_melt_value);
+        write_text("MELT_SHOP", m_melt_shop);
+    }
     json_writer.EndObject();
 
     const wxString key = s_piece_prefix + m_asset_id.ToString();
@@ -472,21 +558,28 @@ bool GoldPiece::save_stone_resale(int percent)
 }
 
 void GoldPiece::apply_value(
-    const AssetData& asset_d, const mmDate& date, std::pair<double, double>& value
+    const AssetData& asset_d, const mmDate& date, const TrxModel::DataA& trx_a,
+    std::pair<double, double>& value
 ) {
     if (!is_jewellery(asset_d) || date < asset_d.m_start_date)
         return;
     const GoldPiece piece = find(asset_d.m_id);
+    const GoldPiece::Bill b = piece.bill();
+    const Linked l = linked(trx_a);
+    // this money is still in an account of the user, but it is not free
+    const double due = piece.due(b, l, date);
     if (piece.is_out() && date.isoDate() >= piece.m_out_date) {
-        value = { 0.0, 0.0 };
+        const double owed = piece.melted_left(date) - due;
+        value = { owed, owed };
         return;
     }
     // The asset has only what was paid from accounts. Without a gold rate, and
     // if it is not gold, the piece is worth its cost.
-    const GoldPiece::Bill b = piece.bill();
     const bool is_unpaid = (value.first == 0.0 && value.second == 0.0);
-    if (!piece.m_is_gift && (b.is_known || piece.m_old_gold > 0 || is_unpaid)) {
-        const double cost = piece.cost(asset_d, b);
+    if (!piece.m_is_gift && (
+        b.is_known || piece.m_old_gold > 0 || !piece.m_melt_a.empty() || is_unpaid
+    )) {
+        const double cost = piece.cost(asset_d, b, l);
         value.second += cost - value.first;
         value.first = cost;
     }
@@ -501,27 +594,101 @@ void GoldPiece::apply_value(
     }
     else if (b.stones > 0)
         value.second = stones;
+
+    value.first  -= due;
+    value.second -= due;
 }
 
-GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d)
+GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d, const mmDate& date)
 {
-    Linked l;
+    TrxModel::DataA trx_a;
     for (const TrxLinkData& tl_d : TrxLinkModel::instance().find_ref_data_a(
         AssetModel::s_ref_type, asset_d.m_id
     )) {
         const TrxData* trx_n = TrxModel::instance().get_idN_data_n(tl_d.m_trx_id);
-        if (!trx_n || !trx_n->is_valid() || trx_n->is_transfer())
+        if (trx_n && trx_n->m_date() <= date)
+            trx_a.push_back(*trx_n);
+    }
+    return linked(trx_a);
+}
+
+GoldPiece::Linked GoldPiece::linked(const TrxModel::DataA& trx_a)
+{
+    Linked l;
+    for (const TrxData& trx_d : trx_a) {
+        if (!trx_d.is_valid() || trx_d.is_transfer())
             continue;
         const CurrencyData* currency_n = AccountModel::instance().get_id_currency_p(
-            trx_n->m_account_id
+            trx_d.m_account_id
         );
-        double& sum = trx_n->is_deposit() ? l.received :
-            DigitalGold::is_gold(trx_n->m_account_id) ? l.digital : l.paid;
-        sum += trx_n->m_amount * CurrencyHistoryModel::instance().get_id_date_rate(
-            currency_n->m_id, trx_n->m_date()
+        double& sum = trx_d.is_deposit() ? l.received :
+            DigitalGold::is_gold(trx_d.m_account_id) ? l.digital : l.paid;
+        sum += trx_d.m_amount * CurrencyHistoryModel::instance().get_id_date_rate(
+            currency_n->m_id, trx_d.m_date()
         );
     }
     return l;
+}
+
+double GoldPiece::melted(const mmDate& date) const
+{
+    double sum = 0.0;
+    for (const Melt& melt : m_melt_a) {
+        if (melt.m_date <= date.isoDate())
+            sum += melt.m_amount;
+    }
+    return sum;
+}
+
+double GoldPiece::left(const Bill& b, const Linked& l, const mmDate& date) const
+{
+    return (m_is_gift || !b.is_known)
+        ? 0.0 : b.total - l.paid - melted(date) - m_old_gold;
+}
+
+double GoldPiece::due(const Bill& b, const Linked& l, const mmDate& date) const
+{
+    const double amount = m_pay_later ? left(b, l, date) : 0.0;
+    return (amount >= s_cent) ? amount : 0.0;
+}
+
+std::vector<GoldPiece::Melt> GoldPiece::uses(int64 asset_id)
+{
+    std::vector<Melt> use_a;
+    const auto& use_m = gold_pieces().use_m;
+    const auto it = use_m.find(asset_id);
+    if (it == use_m.end())
+        return use_a;
+    for (const Melt& use : it->second) {
+        // the official MMEX may have deleted the asset, but not its details
+        if (AssetModel::instance().get_idN_data_n(use.m_asset_id))
+            use_a.push_back(use);
+    }
+    return use_a;
+}
+
+wxString GoldPiece::used_by(int64 asset_id)
+{
+    wxString text;
+    for (const Melt& use : uses(asset_id)) {
+        const wxString name = "\"" +
+            AssetModel::instance().get_idN_data_n(use.m_asset_id)->m_name + "\"";
+        if (!text.Contains(name))
+            text += (text.empty() ? "" : ", ") + name;
+    }
+    return text;
+}
+
+double GoldPiece::melted_left(const mmDate& date) const
+{
+    if (!m_is_melted || date.isoDate() < m_out_date)
+        return 0.0;
+    double amount = m_melt_value;
+    for (const Melt& use : uses(m_asset_id)) {
+        if (use.m_date <= date.isoDate())
+            amount -= use.m_amount;
+    }
+    return (amount >= s_cent) ? amount : 0.0;
 }
 
 double GoldPiece::cost(const AssetData& asset_d) const
@@ -550,8 +717,154 @@ double GoldPiece::cost(const AssetData& asset_d, const Bill& b, const Linked& l)
 
 double GoldPiece::paid(const AssetData& asset_d, const Linked& l) const
 {
-    const double sum = l.paid + l.digital;
+    const double sum = l.paid + l.digital + melted();
     if (sum > 0)
         return sum;
     return (m_typed_cost > 0) ? m_typed_cost : std::max(asset_d.m_value, 0.0);
+}
+
+// -- GoldNames
+
+static const wxString& names_key(GoldNames::KIND kind)
+{
+    return (kind == GoldNames::TYPES) ? s_types_key : s_shops_key;
+}
+
+// The names that were entered. The usual types are there from the beginning.
+static wxArrayString stored_names(GoldNames::KIND kind)
+{
+    wxArrayString name_a;
+    const wxString value = GoldInfo::get(names_key(kind));
+    if (!value.empty()) {
+        Document j_doc;
+        j_doc.Parse(value.utf8_str());
+        if (!j_doc.HasParseError() && j_doc.IsArray()) {
+            for (auto it = j_doc.Begin(); it != j_doc.End(); ++it) {
+                if (it->IsString())
+                    name_a.Add(wxString::FromUTF8(it->GetString()));
+            }
+            return name_a;
+        }
+    }
+    if (kind == GoldNames::TYPES) {
+        name_a.Add(_t("Necklace"));
+        name_a.Add(_t("Earrings"));
+        name_a.Add(_t("Ring"));
+        name_a.Add(_t("Bangle"));
+        name_a.Add(_t("Bracelet"));
+        name_a.Add(_t("Chain"));
+        name_a.Add(_t("Pendant"));
+        name_a.Add(_t("Coin"));
+        name_a.Add(_t("Other"));
+    }
+    return name_a;
+}
+
+static bool save_names(GoldNames::KIND kind, const wxArrayString& name_a)
+{
+    StringBuffer json_buffer;
+    Writer<StringBuffer> json_writer(json_buffer);
+    json_writer.StartArray();
+    for (const wxString& name : name_a)
+        json_writer.String(name.utf8_str());
+    json_writer.EndArray();
+    const wxString value = wxString::FromUTF8(json_buffer.GetString());
+    InfoModel::instance().saveRaw(names_key(kind), value);
+    return InfoModel::instance().getRaw(names_key(kind), "") == value;
+}
+
+// The fields of a piece that have a name of this kind.
+static std::vector<wxString*> name_fields(GoldNames::KIND kind, GoldPiece& piece)
+{
+    if (kind == GoldNames::TYPES)
+        return { &piece.m_category };
+    return { &piece.m_shop, &piece.m_melt_shop };
+}
+
+// The pieces that exist; the official MMEX may have deleted some assets.
+static std::vector<GoldPiece> existing_pieces()
+{
+    std::vector<GoldPiece> piece_a;
+    for (const auto& it : gold_pieces().piece_m) {
+        if (AssetModel::instance().get_idN_data_n(it.first))
+            piece_a.push_back(it.second);
+    }
+    return piece_a;
+}
+
+wxArrayString GoldNames::find_all(KIND kind)
+{
+    wxArrayString name_a = stored_names(kind);
+    for (GoldPiece& piece : existing_pieces()) {
+        for (const wxString* name_n : name_fields(kind, piece)) {
+            if (!name_n->empty() && name_a.Index(*name_n, false) == wxNOT_FOUND)
+                name_a.Add(*name_n);
+        }
+    }
+    if (kind == SHOPS)
+        std::sort(name_a.begin(), name_a.end(), [](const wxString& x, const wxString& y) {
+            return x.CmpNoCase(y) < 0;
+        });
+    return name_a;
+}
+
+int GoldNames::use_count(KIND kind, const wxString& name)
+{
+    int count = 0;
+    for (GoldPiece& piece : existing_pieces()) {
+        const auto field_a = name_fields(kind, piece);
+        if (std::any_of(field_a.begin(), field_a.end(), [&name](const wxString* name_n) {
+            return name_n->IsSameAs(name, false);
+        }))
+            ++count;
+    }
+    return count;
+}
+
+wxString GoldNames::known(KIND kind, const wxString& name)
+{
+    const wxArrayString name_a = find_all(kind);
+    const int i = name_a.Index(name, false);
+    return (i != wxNOT_FOUND) ? name_a[i] : name;
+}
+
+bool GoldNames::add(KIND kind, const wxString& name)
+{
+    wxArrayString name_a = stored_names(kind);
+    if (name.empty() || name_a.Index(name, false) != wxNOT_FOUND)
+        return true;
+    name_a.Add(name);
+    return save_names(kind, name_a);
+}
+
+bool GoldNames::rename(KIND kind, const wxString& old_name, const wxString& new_name)
+{
+    wxArrayString name_a = stored_names(kind);
+    const int i = name_a.Index(old_name, false);
+    if (i != wxNOT_FOUND)
+        name_a[i] = new_name;
+    else
+        name_a.Add(new_name);
+    bool ok = save_names(kind, name_a);
+    for (GoldPiece& piece : existing_pieces()) {
+        bool is_changed = false;
+        for (wxString* name_n : name_fields(kind, piece)) {
+            if (name_n->IsSameAs(old_name, false)) {
+                *name_n = new_name;
+                is_changed = true;
+            }
+        }
+        if (is_changed)
+            ok = piece.save() && ok;
+    }
+    return ok;
+}
+
+bool GoldNames::remove(KIND kind, const wxString& name)
+{
+    wxArrayString name_a = stored_names(kind);
+    const int i = name_a.Index(name, false);
+    if (i != wxNOT_FOUND)
+        name_a.RemoveAt(i);
+    return save_names(kind, name_a);
 }

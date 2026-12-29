@@ -228,7 +228,7 @@ const std::pair<double, double> AssetModel::get_data_value_date(
         balance = {asset_d.m_value, asset_d.m_value};
         apply_change(balance.second, asset_d.m_start_date, date);
     }
-    GoldPiece::apply_value(asset_d, date, balance);
+    GoldPiece::apply_value(asset_d, date, trx_a, balance);
     return balance;
 }
 

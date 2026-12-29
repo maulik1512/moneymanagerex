@@ -54,6 +54,7 @@ private:
         std::vector<Cell> cell_a;   // the columns after the icon
         wxString info;          // shown below the buttons
         bool has_gain = false;  // a plan with a gain or loss
+        bool is_melted = false; // jewellery; it is not owned any more
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
@@ -104,7 +105,8 @@ private:
     void loadJewellery();
     // a weight of zero is left out
     void showGoldTotals(
-        double value, double cost, double gain, double weight, double pure = 0.0
+        double value, double cost, double gain, double weight, double pure = 0.0,
+        const std::vector<GoldTotals::Item>& more_a = {}
     );
     static auto jewellery_info(
         const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Linked& linked

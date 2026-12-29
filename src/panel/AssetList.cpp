@@ -32,6 +32,7 @@
 #include "util/mmNavigatorList.h"
 
 #include "model/_all.h"
+#include "model/Gold.h"
 
 #include "dialog/AssetDialog.h"
 #include "dialog/AttachmentDialog.h"
@@ -220,6 +221,16 @@ void AssetList::onDeleteAsset(wxCommandEvent& /*event*/)
     if (m_selected_row < 0)
         return;
 
+    const wxString used_by = GoldPiece::used_by(w_panel->m_asset_a[m_selected_row].m_id);
+    if (!used_by.empty())
+        return mmErrorDialogs::MessageWarning(this,
+            wxString::Format(
+                _t("The value of this melted item was used for %s. Remove that payment first."),
+                used_by
+            ),
+            _t("Jewellery & Gold")
+        );
+
     wxMessageDialog msgDlg(this,
         _t("Do you want to delete the asset?"),
         _t("Confirm Asset Deletion"),
@@ -231,6 +242,7 @@ void AssetList::onDeleteAsset(wxCommandEvent& /*event*/)
     int64 asset_id = w_panel->m_asset_a[m_selected_row].m_id;
     AssetModel::instance().purge_id_dep(asset_id);
     AssetModel::instance().purge_id(asset_id);
+    GoldPiece::remove(asset_id);
 
     w_panel->initVirtualListControl();
     m_selected_row = -1;

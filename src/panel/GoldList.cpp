@@ -89,11 +89,13 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 8, true, _n("Status"),           130, _FL, true,  false },
         { 9, true, _n("Notes"),            250, _FL, true,  true  },
         // the widths and the order are saved by id: add new columns at the end
-        { 10, true, _n("Category"),        90,  _FL, true,  false },
+        { 10, true, _n("Jewellery Type"),  110, _FL, true,  false },
         { 11, true, _n("Gold Value"),      110, _FR, true,  false },
         { 12, true, _n("Stone Value"),     100, _FR, true,  false },
         { 13, true, _n("Shop"),            120, _FL, true,  false },
         { 14, true, _n("Belongs To"),      100, _FL, true,  false },
+        { 15, true, _n("Left to Pay"),     100, _FR, true,  false },
+        { 16, true, _n("Melted Balance"),  110, _FR, true,  false },
     };
     switch (layout) {
     case LAYOUT_PLANS:     return info_plans;
@@ -120,10 +122,22 @@ static wxListItemAttr* new_dim_attr(const wxListItemAttr& attr)
     );
 }
 
+// An amber text, which can be read on the background of the theme.
+static wxListItemAttr* new_melted_attr(const wxListItemAttr& attr)
+{
+    const wxColour bg = attr.GetBackgroundColour();
+    const bool is_dark = (bg.Red() * 299 + bg.Green() * 587 + bg.Blue() * 114) < 128000;
+    return new wxListItemAttr(
+        is_dark ? wxColour(255, 183, 77) : wxColour(166, 84, 0), bg, wxNullFont
+    );
+}
+
 GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     ListBase(parent_win, wxID_ANY),
     w_dim_attr1(new_dim_attr(*w_attr1)),
     w_dim_attr2(new_dim_attr(*w_attr2)),
+    w_melted_attr1(new_melted_attr(*w_attr1)),
+    w_melted_attr2(new_melted_attr(*w_attr2)),
     w_panel(panel)
 {
     mmImage::themeMetaColour(this, mmImage::COLOR_LISTPANEL);
@@ -138,7 +152,7 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     if (layout == LAYOUT_PLANS)
         m_col_id_nr = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 12, 10 };
     if (layout == LAYOUT_JEWELLERY)
-        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 7, 2, 13, 14, 8, 9 };
+        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 7, 15, 16, 2, 13, 14, 8, 9 };
     if (layout != LAYOUT_ALL) {
         // by name; the entries by date, the latest first
         m_sort_col_id = { 1 };
@@ -168,6 +182,8 @@ wxListItemAttr* GoldList::OnGetItemAttr(long row) const
     const GoldPanel::Row* row_n = w_panel->row(row);
     if (!row_n || !row_n->is_dim)
         return ListBase::OnGetItemAttr(row);
+    if (row_n->is_melted)
+        return (row % 2) ? w_melted_attr2.get() : w_melted_attr1.get();
     return (row % 2) ? w_dim_attr2.get() : w_dim_attr1.get();
 }
 

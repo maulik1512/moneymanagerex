@@ -19,12 +19,14 @@
 #pragma once
 
 #include <map>
+#include <vector>
 
 #include "base/_defs.h"
 #include "base/mmDate.h"
 #include "AccountModel.h"
 #include "AssetModel.h"
 #include "StockModel.h"
+#include "TrxModel.h"
 
 // Gold is kept in the ordinary tables, so that it counts in every total and the
 // official MMEX still opens the database:
@@ -124,6 +126,15 @@ struct GoldPiece
         double received = 0.0;  // when it was sold
     };
 
+    // A payment with the value that a shop owes for a melted piece. In a piece,
+    // m_asset_id is the melted piece; in uses(), it is the piece that was bought.
+    struct Melt
+    {
+        int64    m_asset_id = -1;
+        double   m_amount   = 0.0;
+        wxString m_date;
+    };
+
     int64    m_asset_id    = -1;
     double   m_weight      = 0.0;    // net gold, in grams
     double   m_gross       = 0.0;    // with stones, in grams
@@ -151,6 +162,14 @@ struct GoldPiece
     double   m_price        = 0.0;   // before the discount
     double   m_total        = 0.0;
     double   m_old_gold     = 0.0;   // given in exchange; it moves no money
+    std::vector<Melt> m_melt_a;      // paid with melted pieces
+    bool     m_pay_later    = false; // the rest of the bill is still to be paid
+
+    // If it was melted: m_out_date is the date. The shop owes the value until it
+    // is used for other pieces.
+    bool     m_is_melted    = false;
+    double   m_melt_value   = 0.0;
+    wxString m_melt_shop;
 
     // not stored
     bool     m_is_minted   = false;  // the bill has only the charges
@@ -164,6 +183,7 @@ struct GoldPiece
     static auto find_all() -> AssetModel::DataA;
     static auto karat_name(double karat) -> const wxString;
 
+    // what was sold, given or melted
     bool is_out() const { return !m_out_date.empty(); }
     bool save() const;
     static bool remove(int64 asset_id);
@@ -185,11 +205,46 @@ struct GoldPiece
     static int stone_resale();
     static bool save_stone_resale(int percent);
 
-    // replace the value of the asset by the value of its gold and stones
+    // What the asset counts in all totals on a date: the value of its gold and
+    // stones, or what is left of a melted piece; less what is still to be paid.
+    // trx_a: the transactions of the asset until that date.
     static void apply_value(
-        const AssetData& asset_d, const mmDate& date, std::pair<double, double>& value
+        const AssetData& asset_d, const mmDate& date, const TrxModel::DataA& trx_a,
+        std::pair<double, double>& value
     );
-    static auto linked(const AssetData& asset_d) -> Linked;
+    static auto linked(const AssetData& asset_d, const mmDate& date = mmDate::max()) -> Linked;
+    static auto linked(const TrxModel::DataA& trx_a) -> Linked;
     // what was paid or typed, without looking at the bill
     double paid(const AssetData& asset_d, const Linked& l) const;
+
+    // paid with melted pieces, until a date
+    double melted(const mmDate& date = mmDate::max()) const;
+    // The part of the bill that was not paid; negative if too much was paid.
+    double left(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
+    // the same, if the user has said that it will be paid later; or 0
+    double due(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
+
+    // the pieces that were paid with this melted piece
+    static auto uses(int64 asset_id) -> std::vector<Melt>;
+    // their names, for a message; empty if there are none
+    static auto used_by(int64 asset_id) -> wxString;
+    // what the shop still owes for this melted piece on a date
+    double melted_left(const mmDate& date = mmDate::max()) const;
+};
+
+// The names of jewellery types and shops: those that were entered, and those
+// that are used in a piece. Upper and lower case letters are the same.
+struct GoldNames
+{
+    enum KIND { TYPES = 0, SHOPS };
+
+    static auto find_all(KIND kind) -> wxArrayString;
+    // the number of pieces that have this name
+    static int  use_count(KIND kind, const wxString& name);
+    // the name as it is in the list, or else as it was typed
+    static auto known(KIND kind, const wxString& name) -> wxString;
+    static bool add(KIND kind, const wxString& name);
+    // also in all pieces
+    static bool rename(KIND kind, const wxString& old_name, const wxString& new_name);
+    static bool remove(KIND kind, const wxString& name);
 };
