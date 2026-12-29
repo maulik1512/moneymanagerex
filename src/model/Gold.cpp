@@ -22,6 +22,7 @@
 #include <cmath>
 
 #include "CurrencyHistoryModel.h"
+#include "CurrencyModel.h"
 #include "InfoModel.h"
 #include "StockHistoryModel.h"
 #include "TrxLinkModel.h"
@@ -94,31 +95,88 @@ static bool remove_info(const wxString& key)
     return ok;
 }
 
+// -- Metal
+
+static const wxString s_silver_symbol   = "SILVER 999";
+static const wxString s_platinum_symbol = "PLATINUM 999";
+
+const wxString Metal::name(ID id)
+{
+    return (id == SILVER) ? _t("Silver") : (id == PLATINUM) ? _t("Platinum") : _t("Gold");
+}
+
+const wxString Metal::symbol(ID id)
+{
+    return (id == SILVER) ? s_silver_symbol :
+        (id == PLATINUM) ? s_platinum_symbol : GoldRate::SYMBOL;
+}
+
+const std::vector<double>& Metal::purities(ID id)
+{
+    static const std::vector<double> gold_a     = { 24, 22, 18, 14, 9, 0 };
+    static const std::vector<double> silver_a   = { 999, 990, 958, 925, 900, 835, 800 };
+    static const std::vector<double> platinum_a = { 999, 950, 900, 850 };
+    return (id == SILVER) ? silver_a : (id == PLATINUM) ? platinum_a : gold_a;
+}
+
+double Metal::usual_purity(ID id)
+{
+    return (id == SILVER) ? 925.0 : (id == PLATINUM) ? 950.0 : 22.0;
+}
+
+const wxString Metal::purity_name(ID id, double purity)
+{
+    if (purity <= 0)
+        return "";
+    return (id == GOLD)
+        ? wxString::Format("%gK", purity)
+        : wxString::Format("%s %g", name(id), purity);
+}
+
 // -- GoldRate
 
 const wxString GoldRate::SYMBOL = "GOLD 24K";
 
+struct RateCache
+{
+    std::map<wxString, double> rate_m[Metal::COUNT];
+};
+
 // The rates by their dates. They are read again after any change of the price
 // history, and when another database is opened.
-static const std::map<wxString, double>& gold_rates()
+static const std::map<wxString, double>& metal_rates(Metal::ID metal)
 {
-    static std::map<wxString, double> rate_m;
+    static RateCache cache;
     static std::size_t change_c = s_never;
     StockHistoryModel& model = StockHistoryModel::instance();
     if (change_c != model.change_count()) {
-        rate_m.clear();
+        for (auto& rate_m : cache.rate_m)
+            rate_m.clear();
         for (const StockHistoryData& sh_d : model.find_data_a(
-            StockHistoryCol::WHERE_SYMBOL(OP_EQ, GoldRate::SYMBOL)
-        ))
-            rate_m[sh_d.m_date.isoDate()] = sh_d.m_price;
+            TableClause::BEGIN_OR(),
+                StockHistoryCol::WHERE_SYMBOL(OP_EQ, GoldRate::SYMBOL),
+                StockHistoryCol::WHERE_SYMBOL(OP_EQ, s_silver_symbol),
+                StockHistoryCol::WHERE_SYMBOL(OP_EQ, s_platinum_symbol),
+            TableClause::END()
+        )) {
+            const Metal::ID id =
+                (sh_d.m_symbol == s_silver_symbol) ? Metal::SILVER :
+                (sh_d.m_symbol == s_platinum_symbol) ? Metal::PLATINUM : Metal::GOLD;
+            cache.rate_m[id][sh_d.m_date.isoDate()] = sh_d.m_price;
+        }
         change_c = model.change_count();
     }
-    return rate_m;
+    return cache.rate_m[metal];
 }
 
-double GoldRate::on(const mmDate& date)
+bool GoldRate::is_symbol(const wxString& symbol)
 {
-    const auto& rate_m = gold_rates();
+    return symbol == SYMBOL || symbol == s_silver_symbol || symbol == s_platinum_symbol;
+}
+
+double GoldRate::on(const mmDate& date, Metal::ID metal)
+{
+    const auto& rate_m = metal_rates(metal);
     // the first rate after the date; the one before it is wanted
     auto it = rate_m.upper_bound(date.isoDate());
     return (it != rate_m.begin()) ? (--it)->second : 0.0;
@@ -135,12 +193,12 @@ static bool update_all_digital()
     return ok;
 }
 
-bool GoldRate::save(const mmDate& date, double rate)
+bool GoldRate::save(const mmDate& date, double rate, Metal::ID metal)
 {
     const int64 id = StockHistoryModel::instance().save_record(
-        SYMBOL, date, rate, UpdateType(UpdateType::e_manual)
+        Metal::symbol(metal), date, rate, UpdateType(UpdateType::e_manual)
     );
-    return id > 0 && update_all_digital();
+    return id > 0 && (metal != Metal::GOLD || update_all_digital());
 }
 
 bool GoldRate::remove(int64 history_id)
@@ -334,12 +392,21 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     read_number("WEIGHT",       piece.m_weight);
     read_number("GROSS",        piece.m_gross);
     read_number("KARAT",        piece.m_karat);
+    // a piece without this key is gold
+    wxString metal;
+    read_text(  "METAL",        metal);
+    if (metal == "SILVER" || metal == "PLATINUM") {
+        piece.m_metal = (metal == "SILVER") ? Metal::SILVER : Metal::PLATINUM;
+        piece.m_karat = 0.0;
+        read_number("FINENESS", piece.m_fineness);
+    }
     read_text(  "CATEGORY",     piece.m_category);
     read_text(  "OWNER",        piece.m_owner);
     read_number("COST",         piece.m_typed_cost);
     read_text(  "OUT",          piece.m_out_date);
     read_text(  "SHOP",         piece.m_shop);
     read_text(  "BILL_NO",      piece.m_bill_no);
+    read_text(  "BILLING_NAME", piece.m_billing_name);
     read_number("RATE",         piece.m_rate);
     read_number("DIAMOND_CT",   piece.m_diamond_ct);
     read_number("DIAMOND_COST", piece.m_diamond_cost);
@@ -451,10 +518,6 @@ AssetModel::DataA GoldPiece::find_all()
     );
 }
 
-const wxString GoldPiece::karat_name(double karat)
-{
-    return (karat > 0) ? wxString::Format("%gK", karat) : wxString("");
-}
 
 bool GoldPiece::save() const
 {
@@ -471,13 +534,20 @@ bool GoldPiece::save() const
     json_writer.StartObject();
     write_number("WEIGHT",       m_weight);
     write_number("GROSS",        m_gross);
+    // for an earlier version, the other metals are not gold
     write_number("KARAT",        m_karat);
+    if (m_metal != Metal::GOLD) {
+        write_text(  "METAL",    m_metal == Metal::SILVER ? "SILVER" : "PLATINUM");
+        write_number("FINENESS", m_fineness);
+    }
     write_text(  "CATEGORY",     m_category);
     write_text(  "OWNER",        m_owner);
     write_number("COST",         m_typed_cost);
     write_text(  "OUT",          m_out_date);
     write_text(  "SHOP",         m_shop);
     write_text(  "BILL_NO",      m_bill_no);
+    if (!m_billing_name.empty())
+        write_text("BILLING_NAME", m_billing_name);
     write_number("RATE",         m_rate);
     write_number("DIAMOND_CT",   m_diamond_ct);
     write_number("DIAMOND_COST", m_diamond_cost);
@@ -553,7 +623,7 @@ GoldPiece::Bill GoldPiece::bill() const
 {
     Bill b;
     // the gold of a minted piece was paid before; it is not on this bill
-    const bool has_gold = m_karat > 0 && !m_is_minted;
+    const bool has_gold = purity() > 0 && !m_is_minted;
     const bool is_priced = !has_gold || m_rate > 0;
     b.gold = has_gold ? m_weight * m_rate : 0.0;
     b.stones = m_diamond_cost + m_stone_cost;
@@ -615,8 +685,8 @@ void GoldPiece::apply_value(
         value = { owed, owed };
         return;
     }
-    // The asset has only what was paid from accounts. Without a gold rate, and
-    // if it is not gold, the piece is worth its cost.
+    // The asset has only what was paid from accounts. Without a rate of its
+    // metal, and if it has none, the piece is worth its cost.
     const bool is_unpaid = (value.first == 0.0 && value.second == 0.0);
     if (!piece.m_is_gift && (
         b.is_known || piece.m_old_gold > 0 || !piece.m_melt_a.empty() || is_unpaid
@@ -631,9 +701,9 @@ void GoldPiece::apply_value(
 
     const double stones = piece.stone_value(b);
     if (piece.pure_grams() > 0) {
-        const double rate = GoldRate::on(date);
+        const double rate = piece.rate_on(date);
         if (rate > 0)
-            value.second = piece.gold_value(rate) + stones;
+            value.second = piece.metal_value(rate) + stones;
         else if (piece.m_is_gift && value.second == 0.0)
             value.second = stones;
     }
@@ -685,10 +755,10 @@ double GoldPiece::given_value(const Bill& b) const
 {
     if (!is_out())
         return 0.0;
-    const double rate = GoldRate::on(mmDate(m_out_date));
+    const double rate = rate_on(mmDate(m_out_date));
     if (pure_grams() > 0 && rate <= 0)
         return 0.0;
-    return gold_value(rate) + stone_value(b);
+    return metal_value(rate) + stone_value(b);
 }
 
 GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
@@ -722,6 +792,14 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
 bool GoldPiece::has_any()
 {
     return !gold_pieces().piece_m.empty();
+}
+
+bool GoldPiece::has_metal(Metal::ID metal)
+{
+    const auto& piece_m = gold_pieces().piece_m;
+    return std::any_of(piece_m.begin(), piece_m.end(), [metal](const auto& it) {
+        return it.second.m_metal == metal && it.second.purity() > 0;
+    });
 }
 
 wxArrayString GoldPiece::occasions()
@@ -848,6 +926,44 @@ double GoldPiece::paid(const AssetData& asset_d, const Linked& l) const
     return (m_typed_cost > 0) ? m_typed_cost : std::max(asset_d.m_value, 0.0);
 }
 
+// -- MetalGrams
+
+void MetalGrams::add(const MetalGrams& other)
+{
+    for (int i = 0; i <= Metal::COUNT; ++i)
+        gram_a[i] += other.gram_a[i];
+}
+
+double MetalGrams::sum() const
+{
+    double grams = 0.0;
+    for (double value : gram_a)
+        grams += value;
+    return grams;
+}
+
+bool MetalGrams::is_gold() const
+{
+    return sum() - gram_a[Metal::GOLD] < s_gram;
+}
+
+wxString MetalGrams::text(const wxString& separator) const
+{
+    wxString text;
+    for (int i = 0; i <= Metal::COUNT; ++i) {
+        if (gram_a[i] < s_gram)
+            continue;
+        if (!text.empty())
+            text += separator;
+        if (!is_gold())
+            text += (i < Metal::COUNT
+                ? Metal::name(static_cast<Metal::ID>(i)) : wxString(_t("Other"))
+            ) + " ";
+        text += CurrencyModel::instance().toString(gram_a[i], nullptr, 3) + " g";
+    }
+    return text;
+}
+
 // -- GoldNames
 
 static const wxString& names_key(GoldNames::KIND kind)
@@ -905,7 +1021,7 @@ static std::vector<wxString*> name_fields(GoldNames::KIND kind, GoldPiece& piece
     if (kind == GoldNames::TYPES)
         return { &piece.m_category };
     if (kind == GoldNames::PERSONS)
-        return { &piece.m_owner, &piece.m_gift_from, &piece.m_given_to };
+        return { &piece.m_owner, &piece.m_billing_name, &piece.m_gift_from, &piece.m_given_to };
     return { &piece.m_shop, &piece.m_melt_shop };
 }
 

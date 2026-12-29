@@ -81,8 +81,8 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 0, true, _n("Icon"),             25,  _FL, false, false },
         { 1, true, _n("Name"),             180, _FL, true,  true  },
         { 2, true, _n("Date"),             90,  _FL, true,  false },
-        { 3, true, _n("Purity"),           60,  _FR, true,  false },
-        { 4, true, _n("Gold Weight"),      90,  _FR, true,  false },
+        { 3, true, _n("Purity"),           90,  _FR, true,  false },
+        { 4, true, _n("Net Weight"),       90,  _FR, true,  false },
         { 5, true, _n("Cost"),             110, _FR, true,  false },
         { 6, true, _n("Value Today"),      110, _FR, true,  false },
         { 7, true, _n("Gain/Loss"),        110, _FR, true,  false },
@@ -90,13 +90,14 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 9, true, _n("Notes"),            250, _FL, true,  true  },
         // the widths and the order are saved by id: add new columns at the end
         { 10, true, _n("Jewellery Type"),  110, _FL, true,  false },
-        { 11, true, _n("Gold Value"),      110, _FR, true,  false },
+        { 11, true, _n("Metal Value"),     110, _FR, true,  false },
         { 12, true, _n("Stone Value"),     100, _FR, true,  false },
         { 13, true, _n("Shop"),            120, _FL, true,  false },
         { 14, true, _n("Belongs To"),      100, _FL, true,  false },
         { 15, true, _n("Left to Pay"),     100, _FR, true,  false },
         { 16, true, _n("Melted Balance"),  110, _FR, true,  false },
         { 17, true, _n("Value When Received"), 140, _FR, true, false },
+        { 18, true, _n("Billing Name"),    110, _FL, true,  false },
     };
     static const std::vector<ListColumnInfo> info_gifts = {
         { 0, true, _n("Icon"),             25,  _FL, false, false },
@@ -104,8 +105,8 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 2, true, _n("Name"),             180, _FL, true,  true  },
         { 3, true, _n("Given To"),         120, _FL, true,  true  },
         { 4, true, _n("Occasion"),         110, _FL, true,  true  },
-        { 5, true, _n("Purity"),           60,  _FR, true,  false },
-        { 6, true, _n("Gold Weight"),      90,  _FR, true,  false },
+        { 5, true, _n("Purity"),           90,  _FR, true,  false },
+        { 6, true, _n("Net Weight"),       90,  _FR, true,  false },
         { 7, true, _n("How"),              150, _FL, true,  false },
         { 8, true, _n("Bought For"),       110, _FR, true,  false },
         { 9, true, _n("Cost of My Item"),  120, _FR, true,  false },
@@ -183,7 +184,7 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     if (layout == LAYOUT_PLANS)
         m_col_id_nr = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 12, 10 };
     if (layout == LAYOUT_JEWELLERY)
-        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 17, 7, 15, 16, 2, 13, 14, 8, 9 };
+        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 17, 7, 15, 16, 2, 13, 18, 14, 8, 9 };
     if (layout != LAYOUT_ALL) {
         // by name; the entries by date, the latest first
         m_sort_col_id = { 1 };

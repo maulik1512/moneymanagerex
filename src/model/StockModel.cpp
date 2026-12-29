@@ -72,8 +72,8 @@ bool StockModel::purge_id(int64 stock_id)
     ok = ok && AttachmentModel::instance().purge_ref_all(s_ref_type, stock_id);
     ok = ok && unsafe_remove_id(stock_id);
 
-    // the gold rate is also the value of jewellery
-    if (symbol != GoldRate::SYMBOL && find_count(
+    // the rates of the metals are also the value of jewellery
+    if (!GoldRate::is_symbol(symbol) && find_count(
         StockCol::WHERE_SYMBOL(OP_EQ, symbol)
     ) == 0) {
         ok = ok && StockHistoryModel::instance().purge_symbol_all(symbol);

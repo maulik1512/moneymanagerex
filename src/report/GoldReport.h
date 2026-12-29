@@ -37,7 +37,10 @@ public:
     static auto type_id(TYPE type) -> REPORT_ID;
 
 private:
-    enum GROUP { GROUP_TYPE = 0, GROUP_KARAT, GROUP_OWNER, GROUP_SHOP, GROUP_SOURCE };
+    enum GROUP {
+        GROUP_TYPE = 0, GROUP_PURITY, GROUP_OWNER, GROUP_SHOP, GROUP_SOURCE,
+        GROUP_METAL, GROUP_BILLING
+    };
 
     TYPE m_type;
     std::vector<GROUP> m_group_a;   // the choices of the report

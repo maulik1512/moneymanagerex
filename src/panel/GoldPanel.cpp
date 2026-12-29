@@ -142,7 +142,7 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_JEWELLERY:
-        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, with the gold rate, and by the cost of its stones. Making charges, GST and discount are not a part of the value. The gain of a gift that you received is counted from its value when received; edit the gift to add this value. What you sold or melted stays in the list below the others. What you gave away is in Gifts Given.");
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the cost of its stones. Making charges, GST and discount are not a part of the value. The gain of a gift that you received is counted from its value when received; edit the gift to add this value. What you sold or melted stays in the list below the others. What you gave away is in Gifts Given.");
         m_command_a = {
             { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
@@ -217,7 +217,7 @@ void GoldPanel::createControls()
     w_rate_btn->SetBitmap(mmImage::bitmapBundle(mmImage::png::CURRATES, mmImage::bitmapButtonSize));
     w_rate_btn->SetBitmapMargins(FromDIP(6), FromDIP(2));
     mmToolTip(w_rate_btn,
-        _t("Today's 24K rate. Jewellery and digital gold are valued with it. Click to change it.")
+        _t("Today's rates for 1 gram of the pure metal. Jewellery and digital gold are valued with them. Click to change the rate of gold, silver or platinum.")
     );
     w_rate_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         w_frame->runGoldAction(GoldAction::RATE, -1);
@@ -302,10 +302,18 @@ void GoldPanel::refreshList()
 
     w_title->SetLabelText(page_name(m_page));
     const double rate = GoldRate::today();
-    set_button_label(w_rate_btn, (rate > 0)
+    wxString rate_text = (rate > 0)
         ? wxString::Format(_t("24K Gold: %s / g"), money(rate))
-        : wxString(_t("Set Gold Rate"))
-    );
+        : wxString(_t("Set Gold Rate"));
+    // the others only if they are used
+    for (Metal::ID metal : { Metal::SILVER, Metal::PLATINUM }) {
+        const double metal_rate = hasPieces() ? GoldRate::today(metal) : 0.0;
+        if (metal_rate > 0)
+            rate_text += wxString::Format("   |   %s: %s / g", Metal::name(metal), money(metal_rate));
+        else if (hasPieces() && GoldPiece::has_metal(metal))
+            rate_text += wxString::Format("   |   %s: %s", Metal::name(metal), _t("No rate yet"));
+    }
+    set_button_label(w_rate_btn, rate_text);
     w_list->doRefreshItems(select_id);
     this->Layout();
 }
@@ -475,19 +483,21 @@ void GoldPanel::loadDigital()
         { _t("Cost"), money(total_cost) },
         { _t("Gain/Loss"), money(total_value - total_cost) }
     };
-    add_weights(item_a, total_grams);
+    if (total_grams > 0)
+        item_a.push_back({ _t("Gold Weight"), grams(total_grams) });
     m_totals->show(item_a);
 }
 
+// Each metal has its own weight.
 void GoldPanel::add_weights(
-    std::vector<GoldTotals::Item>& item_a, double weight, double pure
+    std::vector<GoldTotals::Item>& item_a, const MetalGrams& net, const MetalGrams& pure
 ) {
-    const wxString weight_text = grams(weight);
-    const wxString pure_text = grams(pure);
-    if (!weight_text.empty())
-        item_a.push_back({ _t("Gold Weight"), weight_text });
+    const wxString net_text = net.text();
+    const wxString pure_text = pure.text();
+    if (!net_text.empty())
+        item_a.push_back({ net.is_gold() ? _t("Gold Weight") : _t("Net Weight"), net_text });
     if (!pure_text.empty())
-        item_a.push_back({ _t("Pure Gold (24K)"), pure_text });
+        item_a.push_back({ pure.is_gold() ? _t("Pure Gold (24K)") : _t("Pure Metal"), pure_text });
 }
 
 void GoldPanel::loadEntries()
@@ -522,7 +532,8 @@ void GoldPanel::loadEntries()
         { _t("Cost"), money(held.cost) },
         { _t("Gain/Loss"), money(held.value - held.cost) }
     };
-    add_weights(item_a, held.grams);
+    if (held.grams > 0)
+        item_a.push_back({ _t("Gold Weight"), grams(held.grams) });
     m_totals->show(item_a);
 }
 
@@ -553,15 +564,17 @@ wxString GoldPanel::jewellery_info(
         add(", ", _t("Shop") + " " + piece.m_shop);
     if (!piece.m_bill_no.empty())
         add(", ", _t("Bill No.") + " " + piece.m_bill_no);
+    if (!piece.m_billing_name.empty())
+        add(", ", _t("Billing Name") + " " + piece.m_billing_name);
     if (piece.m_gross > 0)
         add(", ", _t("Gross Weight") + " " + grams(piece.m_gross));
     if (piece.m_rate > 0)
-        add(", ", _t("Gold Rate on the Bill") + " " + money(piece.m_rate));
+        add(", ", _t("Rate on the Bill") + " " + money(piece.m_rate) + " / g");
     end_line("");
 
     if (b.has_parts) {
         if (b.gold > 0)
-            add("", _t("Gold") + " " + money(b.gold));
+            add("", Metal::name(piece.m_metal) + " " + money(b.gold));
         if (piece.m_diamond_cost > 0)
             add(" + ", carat(_t("Diamonds"), piece.m_diamond_ct) + " " + money(piece.m_diamond_cost));
         if (piece.m_stone_cost > 0)
@@ -607,7 +620,7 @@ wxString GoldPanel::jewellery_info(
             );
         }
         if (piece.m_old_gold > 0)
-            add(", ", _t("Old Gold in Exchange") + " " + money(piece.m_old_gold));
+            add(", ", _t("Old Jewellery in Exchange") + " " + money(piece.m_old_gold));
         const double left = piece.left(b, linked);
         if (piece.m_pay_later && left >= s_cent)
             add(", ", _t("Left to Pay") + " " + money(left));
@@ -640,18 +653,19 @@ void GoldPanel::loadJewellery()
 {
     double total_cost = 0.0, total_value = 0.0, total_gain = 0.0;
     double total_received = 0.0, total_gift_gain = 0.0;
-    double total_grams = 0.0, total_pure = 0.0;
+    MetalGrams total_grams, total_pure;
     double total_due = 0.0, total_melted = 0.0;
     bool has_gifts = false;
-    const double rate = GoldRate::today();
+    const mmDate today = mmDate::today();
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
         // see loadGifts()
         if (piece.is_given())
             continue;
         const GoldPiece::Figures f = piece.figures(asset_d);
+        const double rate = piece.rate_on(today);
         const bool has_gold = !piece.is_out() && rate > 0 && piece.pure_grams() > 0;
-        const double gold = has_gold ? piece.gold_value(rate) : 0.0;
+        const double gold = has_gold ? piece.metal_value(rate) : 0.0;
         const double stones = piece.is_out() ? 0.0 : piece.stone_value(f.bill);
         const double cost = f.cost, value = f.value, gain = f.gain, due = f.due;
         const double melted_left = f.melted_left;
@@ -671,7 +685,7 @@ void GoldPanel::loadJewellery()
         }
         m_row_a.push_back({ asset_d.m_id, GoldList::ICON_JEWELLERY, piece.is_out(), {
             { asset_d.m_name }, { show_date(asset_d.m_start_date), date_number(asset_d.m_start_date) },
-            { GoldPiece::karat_name(piece.m_karat), piece.m_karat },
+            { piece.purity_name(), piece.purity_order() },
             { piece.m_weight > 0 ? grams(piece.m_weight) : wxString(""), piece.m_weight },
             { piece.m_is_gift ? wxString("") : money(cost), cost }, { money(value), value },
             { has_gain ? money(gain) : wxString(""), gain }, { status }, { asset_d.m_notes },
@@ -681,7 +695,8 @@ void GoldPanel::loadJewellery()
             { piece.m_shop }, { piece.m_owner },
             { due > 0 ? money(due) : wxString(""), due },
             { melted_left > 0 ? money(melted_left) : wxString(""), melted_left },
-            { received > 0 ? money(received) : wxString(""), received }
+            { received > 0 ? money(received) : wxString(""), received },
+            { piece.m_billing_name }
         }, jewellery_info(asset_d, piece, f), false, piece.m_is_melted, piece.m_is_gift });
         total_due    += due;
         total_melted += melted_left;
@@ -692,8 +707,8 @@ void GoldPanel::loadJewellery()
         total_received += received;
         (piece.m_is_gift ? total_gift_gain : total_gain) += gain;
         has_gifts = has_gifts || piece.m_is_gift;
-        total_grams += piece.m_weight;
-        total_pure  += piece.pure_grams();
+        total_grams.add(piece, piece.m_weight);
+        total_pure.add(piece, piece.pure_grams());
     }
     std::vector<GoldTotals::Item> item_a = {
         { _t("Value Today"), money(total_value) },
@@ -742,7 +757,7 @@ void GoldPanel::loadGifts()
         m_row_a.push_back({ asset_d.m_id, GoldList::ICON_JEWELLERY, false, {
             { show_date(date), date_number(date) }, { asset_d.m_name },
             { piece.m_given_to }, { piece.m_given_occasion },
-            { GoldPiece::karat_name(piece.m_karat), piece.m_karat },
+            { piece.purity_name(), piece.purity_order() },
             { piece.m_weight > 0 ? grams(piece.m_weight) : wxString(""), piece.m_weight },
             { is_own ? _t("From My Jewellery") : _t("Bought as a Gift") },
             cell(!is_own, bought), cell(is_own, cost), cell(value > 0, value),
@@ -896,6 +911,15 @@ void GoldPanel::updateBottomPanel()
     wxString info = row_n ? row_n->info : wxString("");
     if (info.empty())
         info = m_tip;
+    wxString missing;
+    for (Metal::ID metal : { Metal::SILVER, Metal::PLATINUM }) {
+        if (hasPieces() && GoldPiece::has_metal(metal) && GoldRate::today(metal) <= 0)
+            missing += (missing.empty() ? "" : ", ") + Metal::name(metal);
+    }
+    if (!missing.empty())
+        info = wxString::Format(
+            _t("No rate yet: %s. Until you add it, jewellery of this metal is shown at its cost."), missing
+        ) + "\n" + info;
     if (GoldRate::today() <= 0)
         info = _t("No gold rate yet. Until you add one, gold is shown at what you paid for it.") +
             "\n" + info;
@@ -919,7 +943,7 @@ void GoldPanel::showPopupMenu(wxWindow* win, const wxPoint& pos)
     }
     menu.AppendSeparator();
     const int rate_id = static_cast<int>(m_command_a.size()) + 1;
-    menu.Append(rate_id, _tu("Gold &Rate…"));
+    menu.Append(rate_id, _tu("Metal &Rates…"));
 
     const int i = win->GetPopupMenuSelectionFromUser(menu, pos);
     if (i == rate_id)

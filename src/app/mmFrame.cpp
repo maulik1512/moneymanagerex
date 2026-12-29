@@ -4197,7 +4197,7 @@ void mmFrame::showGoldPopupMenu(int64 page, const wxPoint& pt)
         item_a.push_back({ GoldAction::PIECE_NEW, _tu("New &Jewellery…") });
     if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_GIFTS)
         item_a.push_back({ GoldAction::PIECE_GIVE, _tu("New &Gift for Someone…") });
-    item_a.push_back({ GoldAction::RATE, _tu("Gold &Rate…") });
+    item_a.push_back({ GoldAction::RATE, _tu("Metal &Rates…") });
     for (size_t i = 0; i < item_a.size(); ++i)
         menu.Append(static_cast<int>(i) + 1, item_a[i].second);
     const int i = GetPopupMenuSelectionFromUser(menu, pt);
@@ -4271,8 +4271,8 @@ void mmFrame::OnRates(wxCommandEvent& WXUNUSED(event))
         std::map<wxString, double> symbols;
         for (const auto& stock_d : stock_a) {
             const wxString symbol = stock_d.m_symbol.Upper();
-            // the user enters the gold rate
-            if (symbol.IsEmpty() || symbol == GoldRate::SYMBOL) continue;
+            // the user enters the rates of gold, silver and platinum
+            if (symbol.IsEmpty() || GoldRate::is_symbol(symbol)) continue;
             symbols[symbol] = stock_d.m_current_price;
         }
 

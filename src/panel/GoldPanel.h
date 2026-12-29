@@ -110,8 +110,12 @@ private:
     void loadGifts();
     // a weight of zero is left out
     static void add_weights(
-        std::vector<GoldTotals::Item>& item_a, double weight, double pure = 0.0
+        std::vector<GoldTotals::Item>& item_a, const MetalGrams& net, const MetalGrams& pure
     );
+    // the page can have silver and platinum
+    bool hasPieces() const {
+        return m_page == PAGE_ALL || m_page == PAGE_JEWELLERY || m_page == PAGE_GIFTS;
+    }
     static auto jewellery_info(
         const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Figures& figures
     ) -> wxString;

@@ -1472,7 +1472,8 @@ private:
     wxComboBox*   w_category_combo = nullptr;
     wxComboBox*   w_owner_combo    = nullptr;
     mmDatePicker* w_date_picker    = nullptr;
-    wxChoice*     w_karat_choice   = nullptr;
+    wxChoice*     w_metal_choice   = nullptr;
+    wxChoice*     w_purity_choice  = nullptr;
     mmTextCtrl*   w_weight_text    = nullptr;
     mmTextCtrl*   w_gross_text     = nullptr;
     mmTextCtrl*   w_diamond_ct     = nullptr;
@@ -1483,6 +1484,7 @@ private:
     // bill
     wxComboBox*   w_shop_combo     = nullptr;
     wxTextCtrl*   w_bill_no_text   = nullptr;
+    wxComboBox*   w_billing_combo  = nullptr;
     mmTextCtrl*   w_rate_text      = nullptr;
     mmTextCtrl*   w_making_text    = nullptr;
     mmTextCtrl*   w_extra_text     = nullptr;
@@ -1542,6 +1544,8 @@ private:
     void updateHow();
     void onGiftRate();
     double giftGold(const GoldPiece& piece) const;
+    auto metal() const -> Metal::ID;
+    void fillPurities(double purity);
     auto typedPiece() const -> GoldPiece;
     void updateBill();
 
@@ -1571,7 +1575,6 @@ private:
     bool savePayments(GoldPiece& piece);
 };
 
-static const std::vector<double> s_karat_a = { 24, 22, 18, 14, 9, 0 };
 
 GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
     m_mode(mode)
@@ -1691,7 +1694,11 @@ void GoldPieceDialog::createControls(int64 id)
             event.Skip();
         });
     }
-    w_karat_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { updateBill(); });
+    w_metal_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+        fillPurities(Metal::usual_purity(metal()));
+        updateBill();
+    });
+    w_purity_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { updateBill(); });
     if (w_how_choice) {
         w_how_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { onHow(); });
         w_gift_rate_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onGiftRate(); });
@@ -1744,11 +1751,30 @@ void GoldPieceDialog::updateHow()
     w_pay_panel->Show(m_how != HOW_GIFT);
 }
 
-// The value of the gold with the rate of the day it was received.
+// The value of the metal with the rate of the day it was received.
 double GoldPieceDialog::giftGold(const GoldPiece& piece) const
 {
-    const double rate = GoldRate::on(mmDate(w_date_picker->GetValue()));
-    return std::round(piece.gold_value(rate) * 100.0) / 100.0;
+    const double rate = piece.rate_on(mmDate(w_date_picker->GetValue()));
+    return std::round(piece.metal_value(rate) * 100.0) / 100.0;
+}
+
+Metal::ID GoldPieceDialog::metal() const
+{
+    const int i = w_metal_choice->GetSelection();
+    return (i > 0 && i < Metal::COUNT) ? static_cast<Metal::ID>(i) : Metal::GOLD;
+}
+
+// The purities of the metal that is chosen now.
+void GoldPieceDialog::fillPurities(double purity)
+{
+    w_purity_choice->Clear();
+    for (double value : Metal::purities(metal())) {
+        const int i = w_purity_choice->Append(value > 0
+            ? Metal::purity_name(metal(), value) : wxString(_t("Not Gold"))
+        );
+        if (value == purity)
+            w_purity_choice->SetSelection(i);
+    }
 }
 
 void GoldPieceDialog::onGiftRate()
@@ -1787,20 +1813,27 @@ void GoldPieceDialog::createPieceBox(wxSizer* row_sizer)
         w_date_picker->Enable(!m_piece.m_is_minted);
     }
 
-    add_label(panel, grid, _t("Purity"));
-    w_karat_choice = new wxChoice(panel, wxID_ANY);
-    for (double karat : s_karat_a) {
-        w_karat_choice->Append(karat > 0 ? GoldPiece::karat_name(karat) : _t("Not Gold"));
-        if (karat == m_piece.m_karat)
-            w_karat_choice->SetSelection(static_cast<int>(w_karat_choice->GetCount()) - 1);
-    }
-    if (m_mode != MODE_EDIT)
-        w_karat_choice->SetSelection(m_mode == MODE_MINT ? 0 : 1);
-    grid->Add(w_karat_choice, g_flagsExpand);
+    add_label(panel, grid, _t("Metal and Purity"));
+    wxBoxSizer* metal_sizer = new wxBoxSizer(wxHORIZONTAL);
+    w_metal_choice = new wxChoice(panel, wxID_ANY);
+    for (int i = 0; i < Metal::COUNT; ++i)
+        w_metal_choice->Append(Metal::name(static_cast<Metal::ID>(i)));
+    w_metal_choice->SetSelection(m_piece.m_metal);
+    // it is made of digital gold
+    w_metal_choice->Enable(!m_piece.m_is_minted);
+    metal_sizer->Add(w_metal_choice, wxSizerFlags(1).Expand());
+    w_purity_choice = new wxChoice(panel, wxID_ANY);
+    // also for the longer names of the other metals
+    w_purity_choice->SetMinSize(FromDIP(wxSize(105, -1)));
+    metal_sizer->Add(w_purity_choice, wxSizerFlags(1).Expand().Border(wxLEFT, 5));
+    fillPurities(m_mode == MODE_EDIT ? m_piece.purity() :
+        m_mode == MODE_MINT ? 24.0 : Metal::usual_purity(metal())
+    );
+    grid->Add(metal_sizer, g_flagsExpand);
 
-    add_label(panel, grid, _t("Net Gold Weight (Grams)"), true);
+    add_label(panel, grid, _t("Net Weight (Grams)"), true);
     w_weight_text = add_grams(panel, grid, m_piece.m_weight);
-    mmToolTip(w_weight_text, _t("Only the gold, without stones. The value today is worked out from it."));
+    mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. The value today is worked out from it."));
     add_label(panel, grid, _t("Gross Weight (Grams)"));
     w_gross_text = add_grams(panel, grid, m_piece.m_gross);
     mmToolTip(w_gross_text, _t("The whole piece, with its stones"));
@@ -1833,10 +1866,15 @@ void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
     mmToolTip(w_shop_combo, _t("Choose a shop, or type a new one. It is then in the list the next time."));
     add_label(panel, grid, _t("Bill No."));
     w_bill_no_text = add_text(panel, grid, m_piece.m_bill_no);
+    add_label(panel, grid, _t("Billing Name"));
+    w_billing_combo = add_combo(panel, grid, m_piece.m_billing_name,
+        GoldNames::find_all(GoldNames::PERSONS)
+    );
+    mmToolTip(w_billing_combo, _t("The person whose name is on the bill"));
     if (!is_minted) {
-        add_label(panel, grid, _t("Gold Rate per Gram"));
+        add_label(panel, grid, _t("Rate per Gram"));
         w_rate_text = add_amount(panel, grid, currency_n, m_piece.m_rate);
-        mmToolTip(w_rate_text, _t("The rate on the bill, for the purity of this piece and not for 24K"));
+        mmToolTip(w_rate_text, _t("The rate on the bill for 1 gram, for the purity of this piece and not for the pure metal"));
     }
     add_label(panel, grid, _t("Making Charges"));
     w_making_text = add_amount(panel, grid, currency_n, m_piece.m_making);
@@ -1849,7 +1887,7 @@ void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
         add_label(panel, grid, _t("Price Before Discount"));
         w_price_text = add_amount(panel, grid, currency_n, m_piece.m_price);
         mmToolTip(w_price_text,
-            _t("Use this if the bill does not show the cost of the stones. The stones are then what is left of this price after the gold, making charges and extra cost.")
+            _t("Use this if the bill does not show the cost of the stones. The stones are then what is left of this price after the metal, making charges and extra cost.")
         );
     }
     add_label(panel, grid, _t("Discount"));
@@ -1861,7 +1899,7 @@ void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
     mmToolTip(w_total_text, _t("Leave it blank to work it out, rounded up to the next whole amount"));
 
     if (!is_minted)
-        w_gold_label = add_result(panel, grid, _t("Gold Cost"));
+        w_gold_label = add_result(panel, grid, _t("Metal Cost"));
     w_stones_label   = add_result(panel, grid, _t("Stone Cost"));
     w_subtotal_label = add_result(panel, grid, _t("Subtotal"));
     w_taxable_label  = add_result(panel, grid, _t("Taxable"));
@@ -1912,21 +1950,21 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         w_from_combo = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_from, person_a);
         add_label(w_gift_panel, gift_grid, _t("Occasion"));
         w_gift_occasion = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_occasion, occasion_a);
-        add_label(w_gift_panel, gift_grid, _t("Gold Value (Approx.)"));
+        add_label(w_gift_panel, gift_grid, _t("Metal Value (Approx.)"));
         w_gift_gold_text = add_amount(w_gift_panel, gift_grid, currency_n, m_piece.m_gift_gold);
         mmToolTip(w_gift_gold_text,
-            _t("If there is no bill: what the gold was worth on the day you received it. Enter approximate costs of the stones on the left.")
+            _t("If there is no bill: what the gold, silver or platinum was worth on the day you received it. Enter approximate costs of the stones on the left.")
         );
         gift_grid->AddSpacer(0);
-        w_gift_rate_btn = new wxButton(w_gift_panel, wxID_ANY, _t("Use the &Gold Rate"));
+        w_gift_rate_btn = new wxButton(w_gift_panel, wxID_ANY, _t("Use the &Metal Rate"));
         mmToolTip(w_gift_rate_btn,
-            _t("Fill in the gold value with the weight, the purity and the gold rate on this date. You can change it.")
+            _t("Fill in the metal value with the weight, the purity and the rate of the metal on this date. You can change it.")
         );
         gift_grid->Add(w_gift_rate_btn, g_flagsExpand);
         add_label(w_gift_panel, gift_grid, _t("Total Value (Approx.)"));
         w_gift_text = add_amount(w_gift_panel, gift_grid, currency_n, m_piece.m_gift_value);
         mmToolTip(w_gift_text,
-            _t("If you know only one amount for the whole piece. It is used if there is no bill and no gold value.")
+            _t("If you know only one amount for the whole piece. It is used if there is no bill and no metal value.")
         );
         w_received_label = add_result(w_gift_panel, gift_grid, _t("Value When Received"), true);
         mmToolTip(w_received_label,
@@ -1974,10 +2012,10 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     wxPanel* panel = nullptr;
     wxFlexGridSizer* grid = add_grid(w_pay_panel, pay_sizer, panel);
     if (!m_piece.m_is_minted) {
-        add_label(panel, grid, _t("Old Gold in Exchange"));
+        add_label(panel, grid, _t("Old Jewellery in Exchange"));
         w_old_gold_text = add_amount(panel, grid, currency_n, m_piece.m_old_gold);
         mmToolTip(w_old_gold_text,
-            _t("What the shop gave for old gold that is not in your list. It pays a part of the bill, but no account changes.")
+            _t("What the shop gave for old jewellery that is not in your list. It pays a part of the bill, but no account changes.")
         );
         double cost = m_piece.m_typed_cost;
         if (cost <= 0 && !m_piece.bill().is_known && m_payment_a.empty())
@@ -1990,7 +2028,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     }
     w_total_label = add_result(panel, grid, _t("Bill Total"), true);
     w_paid_label  = add_result(panel, grid, _t("Paid"));
-    mmToolTip(w_paid_label, _t("The payments and the old gold in exchange"));
+    mmToolTip(w_paid_label, _t("The payments and the old jewellery in exchange"));
     w_left_label  = add_result(panel, grid, _t("Left to Pay"), true);
     grid->AddSpacer(0);
     w_later_check = new wxCheckBox(panel, wxID_ANY, _t("Pay the Rest Later"));
@@ -2009,16 +2047,20 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
 GoldPiece GoldPieceDialog::typedPiece() const
 {
     GoldPiece piece = m_piece;
-    const int karat_i = w_karat_choice->GetSelection();
+    const int purity_i = w_purity_choice->GetSelection();
     // an asset added before may have no details yet
-    piece.m_karat        = (karat_i >= 0) ? s_karat_a[karat_i] : 0.0;
-    piece.m_weight       = (piece.m_karat > 0) ? live(w_weight_text) : 0.0;
+    const double purity  = (purity_i >= 0) ? Metal::purities(metal())[purity_i] : 0.0;
+    piece.m_metal        = metal();
+    piece.m_karat        = (piece.m_metal == Metal::GOLD) ? purity : 0.0;
+    piece.m_fineness     = (piece.m_metal == Metal::GOLD) ? 0.0 : purity;
+    piece.m_weight       = (purity > 0) ? live(w_weight_text) : 0.0;
     piece.m_gross        = live(w_gross_text);
     piece.m_category     = clean(w_category_combo);
     piece.m_owner        = clean(w_owner_combo);
     piece.m_is_gift      = is_gift();
     piece.m_shop         = clean(w_shop_combo);
     piece.m_bill_no      = clean(w_bill_no_text);
+    piece.m_billing_name = clean(w_billing_combo);
     piece.m_rate         = live(w_rate_text);
     piece.m_diamond_ct   = live(w_diamond_ct);
     piece.m_diamond_cost = live(w_diamond_text);
@@ -2122,12 +2164,12 @@ void GoldPieceDialog::updateBill()
         w_cost_text->Enable(!piece.m_is_gift && !b.is_known && m_payment_a.empty());
     showPayments();
 
-    const double rate = GoldRate::today();
+    const double rate = piece.rate_on(mmDate::today());
     if (piece.pure_grams() > 0 && rate <= 0)
-        set_result(w_value_label, _t("No gold rate yet"));
+        set_result(w_value_label, _t("No rate yet"));
     else
         show_result(w_value_label, piece.pure_grams() > 0 || b.stones > 0,
-            piece.gold_value(rate) + piece.stone_value(b)
+            piece.metal_value(rate) + piece.stone_value(b)
         );
 }
 
@@ -2299,12 +2341,12 @@ const GoldPayment* GoldPieceDialog::old_n(const GoldPayment& payment) const
 
 bool GoldPieceDialog::checkBill(const GoldPiece& piece)
 {
-    if (piece.m_karat > 0 && piece.m_weight < s_gram) {
-        warn(this, _t("Enter the weight of the gold."));
+    if (piece.purity() > 0 && piece.m_weight < s_gram) {
+        warn(this, _t("Enter the net weight."));
         return false;
     }
     if (piece.m_gross > 0 && piece.m_weight > piece.m_gross + s_gram) {
-        warn(this, _t("The net gold weight is more than the gross weight."));
+        warn(this, _t("The net weight is more than the gross weight."));
         return false;
     }
     if (piece.m_gst > 100) {
@@ -2537,7 +2579,9 @@ bool GoldPieceDialog::save(GoldPiece& piece, double cost, int64 gold_id, double 
     }
     piece.m_category = GoldNames::known(GoldNames::TYPES, piece.m_category);
     piece.m_shop     = GoldNames::known(GoldNames::SHOPS, piece.m_shop);
-    for (wxString* name_n : { &piece.m_owner, &piece.m_gift_from, &piece.m_given_to })
+    for (wxString* name_n : {
+        &piece.m_owner, &piece.m_billing_name, &piece.m_gift_from, &piece.m_given_to
+    })
         *name_n = GoldNames::known(GoldNames::PERSONS, *name_n);
     // what was bought for somebody is not in the user's possession
     if (piece.m_to_give)
@@ -2577,7 +2621,9 @@ bool GoldPieceDialog::save(GoldPiece& piece, double cost, int64 gold_id, double 
     ok = ok && AssetModel::instance().save_data_n(m_asset_d) && piece.save();
     ok = ok && GoldNames::add(GoldNames::TYPES, piece.m_category) &&
         GoldNames::add(GoldNames::SHOPS, piece.m_shop);
-    for (const wxString* name_n : { &piece.m_owner, &piece.m_gift_from, &piece.m_given_to })
+    for (const wxString* name_n : {
+        &piece.m_owner, &piece.m_billing_name, &piece.m_gift_from, &piece.m_given_to
+    })
         ok = ok && GoldNames::add(GoldNames::PERSONS, *name_n);
 
     for (const auto& it : plan_m) {
@@ -3134,15 +3180,19 @@ void GoldListsDialog::onDelete(GoldNames::KIND kind)
 
 // -- GoldRateDialog
 
-// The gold rates that the user has entered. There is no download.
+// The rates of gold, silver and platinum that the user has entered. There is no
+// download.
 class GoldRateDialog : public wxDialog
 {
 private:
     std::vector<int64> m_id_a;
     bool m_changed = false;
 
+    wxChoice*     w_metal_choice = nullptr;
     mmDatePicker* w_date_picker = nullptr;
+    wxStaticText* w_rate_label  = nullptr;
     mmTextCtrl*   w_rate_text   = nullptr;
+    wxStaticText* w_unit_label  = nullptr;
     wxListCtrl*   w_list        = nullptr;
     wxButton*     w_delete_btn  = nullptr;
     wxSpinCtrl*   w_resale_spin = nullptr;
@@ -3154,6 +3204,11 @@ public:
     void saveResale();
 
 private:
+    auto metal() const -> Metal::ID;
+    // the purities in the list
+    static auto shown_purities(Metal::ID id) -> std::pair<double, double>;
+    void onMetal();
+    void updateUnit();
     void fillList();
     void onAdd();
     void onDelete();
@@ -3162,8 +3217,8 @@ private:
 GoldRateDialog::GoldRateDialog(wxWindow* parent_win)
 {
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
-    wxDialog::Create(parent_win, wxID_ANY, _t("Gold Rate"));
-    const Box box = add_box(this, add_box_row(this), _t("Gold Rate History"));
+    wxDialog::Create(parent_win, wxID_ANY, _t("Metal Rates"));
+    const Box box = add_box(this, add_box_row(this), _t("Rate History"));
     wxFlexGridSizer* grid = box.grid;
     wxWindow* panel = box.panel;
 
@@ -3172,17 +3227,32 @@ GoldRateDialog::GoldRateDialog(wxWindow* parent_win)
         FromDIP(wxSize(320, 220)), wxLC_REPORT | wxLC_SINGLE_SEL
     );
     w_list->InsertColumn(0, _t("Date"), wxLIST_FORMAT_LEFT, FromDIP(100));
-    w_list->InsertColumn(1, _t("24K"), wxLIST_FORMAT_RIGHT, FromDIP(98));
-    w_list->InsertColumn(2, _t("22K"), wxLIST_FORMAT_RIGHT, FromDIP(98));
+    w_list->InsertColumn(1, "", wxLIST_FORMAT_RIGHT, FromDIP(98));
+    w_list->InsertColumn(2, "", wxLIST_FORMAT_RIGHT, FromDIP(98));
     box.sizer->Insert(0, w_list, g_flagsExpand);
     w_list->MoveBeforeInTabOrder(box.panel);
+    w_metal_choice = new wxChoice(box.frame, wxID_ANY);
+    for (int i = 0; i < Metal::COUNT; ++i)
+        w_metal_choice->Append(Metal::name(static_cast<Metal::ID>(i)));
+    w_metal_choice->SetSelection(Metal::GOLD);
+    mmToolTip(w_metal_choice, _t("The metal of these rates"));
+    box.sizer->Insert(0, w_metal_choice, wxSizerFlags(g_flagsV).Expand());
+    w_metal_choice->MoveBeforeInTabOrder(w_list);
 
     w_date_picker = add_date(panel, grid, _t("Date"));
-    add_label(panel, grid, _t("24K Rate per Gram"), true);
-    w_rate_text = add_amount(panel, grid,
-        CurrencyModel::instance().get_base_data_n(), GoldRate::today()
+    w_rate_label = new wxStaticText(panel, wxID_STATIC, _t("Pure Platinum (999), 1 Gram"));
+    w_rate_label->SetFont(GetFont().Bold());
+    // the longest text, so that the others fit
+    w_rate_label->SetMinSize(w_rate_label->GetBestSize());
+    grid->Add(w_rate_label, g_flagsH);
+    w_rate_text = add_amount(panel, grid, CurrencyModel::instance().get_base_data_n(), 0.0);
+    mmToolTip(w_rate_text, _t("The rate of 1 gram of the pure metal. Other purities are worked out from it."));
+    // it has the size of this text, also when the amounts are shown
+    w_unit_label = new wxStaticText(box.frame, wxID_STATIC,
+        _t("Enter the rate of 1 gram, not of 10 grams or 1 kg."),
+        wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE
     );
-    mmToolTip(w_rate_text, _t("Other purities are worked out from the 24K rate"));
+    box.sizer->Add(w_unit_label, wxSizerFlags(g_flagsV).Expand());
 
     wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
     box.sizer->Add(btn_sizer, wxSizerFlags(g_flagsV).Center());
@@ -3216,9 +3286,61 @@ GoldRateDialog::GoldRateDialog(wxWindow* parent_win)
     w_list->Bind(wxEVT_LIST_ITEM_DESELECTED, enable_delete);
     add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAdd(); });
     w_delete_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onDelete(); });
-    fillList();
+    w_metal_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { onMetal(); });
+    w_rate_text->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
+        updateUnit();
+        event.Skip();
+    });
+    onMetal();
     finish_dialog(this);
     w_rate_text->SetFocus();
+}
+
+Metal::ID GoldRateDialog::metal() const
+{
+    const int i = w_metal_choice->GetSelection();
+    return (i > 0 && i < Metal::COUNT) ? static_cast<Metal::ID>(i) : Metal::GOLD;
+}
+
+std::pair<double, double> GoldRateDialog::shown_purities(Metal::ID id)
+{
+    return { Metal::purities(id).front(), Metal::usual_purity(id) };
+}
+
+void GoldRateDialog::onMetal()
+{
+    const Metal::ID id = metal();
+    w_rate_label->SetLabelText(
+        id == Metal::SILVER   ? _t("Pure Silver (999), 1 Gram") :
+        id == Metal::PLATINUM ? _t("Pure Platinum (999), 1 Gram") : _t("24K Gold, 1 Gram")
+    );
+    const std::pair<double, double> purity = shown_purities(id);
+    for (int col = 1; col <= 2; ++col) {
+        wxListItem item;
+        item.SetMask(wxLIST_MASK_TEXT);
+        item.SetText(Metal::purity_name(id, col == 1 ? purity.first : purity.second) + " / g");
+        w_list->SetColumn(col, item);
+    }
+    const double rate = GoldRate::today(id);
+    if (rate > 0)
+        w_rate_text->SetValue(rate, CurrencyModel::instance().get_base_data_n());
+    else
+        w_rate_text->ChangeValue("");
+    fillList();
+    updateUnit();
+}
+
+// Silver is often quoted for a kilogram, so both are shown.
+void GoldRateDialog::updateUnit()
+{
+    const double rate = live(w_rate_text);
+    w_unit_label->SetLabelText(rate < s_cent
+        ? wxString(_t("Enter the rate of 1 gram, not of 10 grams or 1 kg."))
+        : wxString::Format(_t("10 g = %s, 1 kg = %s"),
+            CurrencyModel::instance().toCurrency(rate * 10.0),
+            CurrencyModel::instance().toCurrency(rate * 1000.0)
+        )
+    );
 }
 
 void GoldRateDialog::saveResale()
@@ -3237,13 +3359,15 @@ void GoldRateDialog::fillList()
     w_list->DeleteAllItems();
     m_id_a.clear();
     for (const StockHistoryData& sh_d : StockHistoryModel::instance().find_data_a(
-        StockHistoryCol::WHERE_SYMBOL(OP_EQ, GoldRate::SYMBOL),
+        StockHistoryCol::WHERE_SYMBOL(OP_EQ, Metal::symbol(metal())),
         TableClause::ORDERBY(StockHistoryCol::NAME_DATE, true)
     )) {
         const long row = static_cast<long>(m_id_a.size());
         w_list->InsertItem(row, mmGetDateForDisplay(sh_d.m_date.isoDate()));
         w_list->SetItem(row, 1, CurrencyModel::instance().toCurrency(sh_d.m_price));
-        w_list->SetItem(row, 2, CurrencyModel::instance().toCurrency(sh_d.m_price * 22.0 / 24.0));
+        const double part = shown_purities(metal()).second /
+            (metal() == Metal::GOLD ? 24.0 : 1000.0);
+        w_list->SetItem(row, 2, CurrencyModel::instance().toCurrency(sh_d.m_price * part));
         m_id_a.push_back(sh_d.m_id);
     }
     w_delete_btn->Enable(false);
@@ -3259,8 +3383,15 @@ void GoldRateDialog::onAdd()
     const mmDate date = mmDate(w_date_picker->GetValue());
     if (date > mmDate::today())
         return warn(this, _t("The date is in the future."));
+    // the rate of 1 kg was typed
+    const double gold = GoldRate::on(date);
+    const double last = GoldRate::on(date, metal());
+    if (metal() == Metal::SILVER && (
+        (gold > 0 && rate > gold) || (last > 0 && rate > last * 50.0)
+    ) && !confirm(this, _t("This rate is very high for 1 gram of silver. It may be the rate of 1 kg.")))
+        return;
     begin_save();
-    if (!end_save(GoldRate::save(date, rate)))
+    if (!end_save(GoldRate::save(date, rate, metal())))
         return save_failed(this);
     m_changed = true;
     fillList();

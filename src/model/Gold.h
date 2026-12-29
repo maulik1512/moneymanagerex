@@ -30,7 +30,8 @@
 
 // Gold is kept in the ordinary tables, so that it counts in every total and the
 // official MMEX still opens the database:
-//   gold rate    = price history of the symbol GoldRate::SYMBOL (24K, per gram)
+//   gold rate    = price history of the symbol GoldRate::SYMBOL (24K, per gram);
+//                  silver and platinum have their own symbols, see Metal
 //   digital gold = an Investment account with one stock, whose shares are grams
 //   jewellery    = an Asset of type Jewellery
 // Only the details without a column are stored separately, in INFOTABLE_V1.
@@ -46,15 +47,35 @@ struct GoldInfo
     static auto find(const wxString& prefix) -> std::map<int64, wxString>;
 };
 
+// The metal of a piece. Its purity is in karat for gold (0 is not gold), and in
+// parts per 1000 for the others.
+struct Metal
+{
+    enum ID { GOLD = 0, SILVER, PLATINUM, COUNT };
+
+    static auto name(ID id) -> const wxString;
+    // the symbol of its rates in the price history
+    static auto symbol(ID id) -> const wxString;
+    static auto purities(ID id) -> const std::vector<double>&;
+    static double usual_purity(ID id);
+    // e.g., "22K" or "Silver 925"; empty if it is not gold
+    static auto purity_name(ID id, double purity) -> const wxString;
+};
+
+// The rates that the user has entered, per gram of the pure metal.
 struct GoldRate
 {
-    static const wxString SYMBOL;
+    static const wxString SYMBOL;   // of gold
 
     // the last rate entered on or before a date, or 0
-    static double on(const mmDate& date);
-    static double today() { return on(mmDate::today()); }
-    static bool save(const mmDate& date, double rate);
+    static double on(const mmDate& date, Metal::ID metal = Metal::GOLD);
+    static double today(Metal::ID metal = Metal::GOLD) {
+        return on(mmDate::today(), metal);
+    }
+    static bool save(const mmDate& date, double rate, Metal::ID metal);
     static bool remove(int64 history_id);
+    // the symbol of one of the metals
+    static bool is_symbol(const wxString& symbol);
 };
 
 struct DigitalGold
@@ -108,7 +129,7 @@ struct GoldPiece
     {
         bool   has_parts = false;   // the parts are known, not only the total
         bool   is_known  = false;   // there is a total
-        double gold      = 0.0;
+        double gold      = 0.0;     // or the other metal
         double stones    = 0.0;     // diamonds and other stones
         double subtotal  = 0.0;
         double discount  = 0.0;
@@ -151,9 +172,11 @@ struct GoldPiece
     };
 
     int64    m_asset_id    = -1;
-    double   m_weight      = 0.0;    // net gold, in grams
+    double   m_weight      = 0.0;    // of the metal only, in grams
     double   m_gross       = 0.0;    // with stones, in grams
-    double   m_karat       = 0.0;    // 24 is pure; 0 is not gold
+    Metal::ID m_metal      = Metal::GOLD;
+    double   m_karat       = 0.0;    // gold: 24 is pure; 0 is not gold
+    double   m_fineness    = 0.0;    // the other metals: parts per 1000
     wxString m_category;             // necklace, ring, etc.
     wxString m_owner;                // the person it belongs to
     double   m_typed_cost  = 0.0;    // if there is no bill and no payment
@@ -165,6 +188,7 @@ struct GoldPiece
     // The bill, as it was typed; 0 or empty if it is not on the bill.
     wxString m_shop;
     wxString m_bill_no;
+    wxString m_billing_name;         // the person on the bill
     double   m_rate         = 0.0;   // per gram, of the purity of the piece
     double   m_diamond_ct   = 0.0;
     double   m_diamond_cost = 0.0;
@@ -190,7 +214,7 @@ struct GoldPiece
     // know what it was worth on that day, if there is no bill.
     wxString m_gift_from;
     wxString m_gift_occasion;
-    double   m_gift_gold    = 0.0;   // of the gold, without stones
+    double   m_gift_gold    = 0.0;   // of the metal, without stones
     double   m_gift_value   = 0.0;   // of the whole piece
 
     // If it was given to somebody (m_given), or bought for somebody (m_to_give).
@@ -212,7 +236,7 @@ struct GoldPiece
         return asset_d.m_type.id() == AssetType::e_jewellery;
     }
     static auto find_all() -> AssetModel::DataA;
-    static auto karat_name(double karat) -> const wxString;
+
 
     // what was sold, given or melted
     bool is_out() const { return !m_out_date.empty(); }
@@ -223,8 +247,19 @@ struct GoldPiece
     static bool remove(int64 asset_id);
 
     auto bill() const -> Bill;
-    double pure_grams() const { return m_weight * m_karat / 24.0; }
-    double gold_value(double rate_24k) const { return pure_grams() * rate_24k; }
+    // in karat or in parts per 1000, see Metal; 0 if it is not of a metal
+    double purity() const { return (m_metal == Metal::GOLD) ? m_karat : m_fineness; }
+    auto purity_name() const -> const wxString { return Metal::purity_name(m_metal, purity()); }
+    // for sorting: from pure gold down to platinum
+    double purity_order() const { return purity() - 10000.0 * m_metal; }
+    // The rates are for 24K and 999, so these are the pure metal.
+    double pure_grams() const {
+        return (m_metal == Metal::GOLD) ? m_weight * m_karat / 24.0 :
+            (m_fineness >= 999.0) ? m_weight : m_weight * m_fineness / 1000.0;
+    }
+    // the rate of its own metal; 0 if there is none until this date
+    double rate_on(const mmDate& date) const { return GoldRate::on(date, m_metal); }
+    double metal_value(double pure_rate) const { return pure_grams() * pure_rate; }
     // the cost of the stones, or the part of it that they count for
     double stone_value() const { return stone_value(bill()); }
     double stone_value(const Bill& b) const { return b.stones * stone_resale() / 100.0; }
@@ -238,13 +273,15 @@ struct GoldPiece
     // What a gift was worth when it was received: the total of the bill, or else
     // the amounts that were typed for gold and stones, or for all; 0 if unknown.
     double received_value(const Bill& b) const;
-    // the value on the day it was given; 0 if there was no gold rate
+    // the value on the day it was given; 0 if there was no rate of its metal
     double given_value(const Bill& b) const;
     auto figures(const AssetData& asset_d) const -> Figures;
     // the occasions of all gifts
     static auto occasions() -> wxArrayString;
     // there is at least one piece with details
     static bool has_any();
+    // there is a piece of this metal
+    static bool has_metal(Metal::ID metal);
 
     // the percentage of the cost that stones count for; one setting for all
     static int stone_resale();
@@ -275,6 +312,23 @@ struct GoldPiece
     static auto used_by(int64 asset_id) -> wxString;
     // what the shop still owes for this melted piece on a date
     double melted_left(const mmDate& date = mmDate::max()) const;
+};
+
+// Weights of many pieces. Different metals are never added together.
+struct MetalGrams
+{
+    double gram_a[Metal::COUNT + 1] = {};   // the last is for what has no metal
+
+    void add(const GoldPiece& piece, double grams) {
+        gram_a[piece.purity() > 0 ? static_cast<int>(piece.m_metal) : Metal::COUNT] += grams;
+    }
+    void add(const MetalGrams& other);
+    // only for sorting
+    double sum() const;
+    // there is nothing else than gold
+    bool is_gold() const;
+    // e.g., "5.000 g" if there is only gold, or else "Gold 5.000 g, Silver 20.000 g"
+    auto text(const wxString& separator = ", ") const -> wxString;
 };
 
 // The names of jewellery types, shops and persons: those that were entered, and

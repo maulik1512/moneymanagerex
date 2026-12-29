@@ -32,13 +32,6 @@
 
 // -- cells
 
-static wxString grams(double value)
-{
-    return (value < 0.00005)
-        ? wxString("")
-        : wxString(CurrencyModel::instance().toString(value, nullptr, 3) + " g");
-}
-
 static wxString money(double value)
 {
     return CurrencyModel::instance().toString(
@@ -67,12 +60,13 @@ static void add_percent(mmHTMLBuilder& hb, double part, double sum)
     hb.endTableCell();
 }
 
-static void add_grams(mmHTMLBuilder& hb, double value)
+// each metal is on its own line
+static void add_grams(mmHTMLBuilder& hb, const MetalGrams& grams)
 {
     hb.startTableCell(wxString::Format(
-        " class='text-right' sorttable_customkey='%f' nowrap", value
+        " class='text-right' sorttable_customkey='%f' nowrap", grams.sum()
     ));
-    hb.addText(grams(value));
+    hb.addText(grams.text("<br>"));
     hb.endTableCell();
 }
 
@@ -139,7 +133,11 @@ GoldReport::GoldReport(TYPE type) :
     setReportParameters(type_id(type));
 
     if (type == TYPE_SUMMARY)
-        m_group_a = { GROUP_TYPE, GROUP_KARAT, GROUP_OWNER, GROUP_SHOP, GROUP_SOURCE };
+        // the choice is saved by its number: add new groups at the end
+        m_group_a = {
+            GROUP_TYPE, GROUP_PURITY, GROUP_OWNER, GROUP_SHOP, GROUP_SOURCE,
+            GROUP_METAL, GROUP_BILLING
+        };
     else if (type == TYPE_CHARGES)
         m_group_a = { GROUP_SHOP, GROUP_TYPE };
     if (m_group_a.empty())
@@ -155,11 +153,13 @@ GoldReport::GoldReport(TYPE type) :
 const wxString GoldReport::group_name(GROUP group)
 {
     switch (group) {
-    case GROUP_KARAT:  return _t("Karat");
-    case GROUP_OWNER:  return _t("Belongs To");
-    case GROUP_SHOP:   return _t("Shop");
-    case GROUP_SOURCE: return _t("Bought/Gift");
-    default:           return _t("Jewellery Type");
+    case GROUP_PURITY:  return _t("Metal and Purity");
+    case GROUP_OWNER:   return _t("Belongs To");
+    case GROUP_SHOP:    return _t("Shop");
+    case GROUP_SOURCE:  return _t("Bought/Gift");
+    case GROUP_METAL:   return _t("Metal");
+    case GROUP_BILLING: return _t("Billing Name");
+    default:            return _t("Jewellery Type");
     }
 }
 
@@ -190,9 +190,9 @@ void GoldReport::addSummary(mmHTMLBuilder& hb) const
     struct Group
     {
         wxString name;
-        double karat = 0.0;
+        double order = 0.0;
         int    count = 0;
-        double gross = 0.0, net = 0.0, pure = 0.0;
+        MetalGrams gross, net, pure;
         double base = 0.0, value = 0.0, gain = 0.0;
     };
     const GROUP by = group();
@@ -205,13 +205,15 @@ void GoldReport::addSummary(mmHTMLBuilder& hb) const
             continue;
         const GoldPiece::Figures f = piece.figures(asset_d);
         wxString name =
-            (by == GROUP_KARAT)  ? GoldPiece::karat_name(piece.m_karat) :
-            (by == GROUP_OWNER)  ? piece.m_owner :
-            (by == GROUP_SHOP)   ? piece.m_shop :
-            (by == GROUP_SOURCE) ? wxString(piece.m_is_gift ? _t("Gift") : _t("Bought")) :
+            (by == GROUP_PURITY)  ? piece.purity_name() :
+            (by == GROUP_OWNER)   ? piece.m_owner :
+            (by == GROUP_SHOP)    ? piece.m_shop :
+            (by == GROUP_BILLING) ? piece.m_billing_name :
+            (by == GROUP_SOURCE)  ? wxString(piece.m_is_gift ? _t("Gift") : _t("Bought")) :
+            (by == GROUP_METAL)   ? wxString(piece.purity() > 0 ? Metal::name(piece.m_metal) : wxString("")) :
             piece.m_category;
         if (name.empty())
-            name = (by == GROUP_KARAT) ? _t("Not Gold") : _t("Not Entered");
+            name = (by == GROUP_PURITY || by == GROUP_METAL) ? _t("Not Gold") : _t("Not Entered");
         // without a gross weight, it has no stones, or they were not weighed
         const double gross = (piece.m_gross > 0) ? piece.m_gross : piece.m_weight;
         if (piece.m_weight <= 0)
@@ -220,19 +222,19 @@ void GoldReport::addSummary(mmHTMLBuilder& hb) const
             ++no_gross;
         if (!f.has_gain)
             ++no_base;
-        find_group(group_a, name).karat = piece.m_karat;
+        find_group(group_a, name).order = piece.purity_order();
         for (Group* sum_n : { &find_group(group_a, name), &total }) {
             ++sum_n->count;
-            sum_n->gross += gross;
-            sum_n->net   += piece.m_weight;
-            sum_n->pure  += piece.pure_grams();
+            sum_n->gross.add(piece, gross);
+            sum_n->net.add(piece, piece.m_weight);
+            sum_n->pure.add(piece, piece.pure_grams());
             sum_n->base  += f.has_gain ? f.base : 0.0;
             sum_n->value += f.value;
             sum_n->gain  += f.gain;
         }
     }
     std::stable_sort(group_a.begin(), group_a.end(), [by](const Group& x, const Group& y) {
-        return (by == GROUP_KARAT) ? x.karat > y.karat : x.value > y.value;
+        return (by == GROUP_PURITY) ? x.order > y.order : x.value > y.value;
     });
 
     if (getChartSelection() == 0 && total.value > 0) {
@@ -253,7 +255,7 @@ void GoldReport::addSummary(mmHTMLBuilder& hb) const
     hb.addDivContainer("shadow");
     hb.startSortTable();
     add_header(hb, {
-        group_name(by), _t("Items"), _t("Gross Weight"), _t("Net Weight"), _t("Pure Gold (24K)"),
+        group_name(by), _t("Items"), _t("Gross Weight"), _t("Net Weight"), _t("Pure Metal"),
         _t("Cost or Value When Received"), _t("Value Today"), _t("Gain/Loss"), _t("Gain/Loss %")
     }, 1);
     hb.startTbody();
@@ -273,8 +275,8 @@ void GoldReport::addSummary(mmHTMLBuilder& hb) const
     hb.endTbody();
     hb.startTfoot();
     hb.addTotalRow(_t("Total:"), 9, std::vector<wxString>{
-        wxString::Format("%d", total.count), grams(total.gross), grams(total.net),
-        grams(total.pure), money(total.base), money(total.value), money(total.gain),
+        wxString::Format("%d", total.count), total.gross.text("<br>"), total.net.text("<br>"),
+        total.pure.text("<br>"), money(total.base), money(total.value), money(total.gain),
         percent(total.gain, total.base)
     });
     hb.endTfoot();
@@ -454,8 +456,8 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
 {
     struct Row
     {
-        wxString date, name, occasion, karat;
-        double weight = 0.0;
+        wxString date, name, occasion, purity;
+        MetalGrams weight;
         bool   is_own = false;  // it was the user's own jewellery
         double cost = 0.0, value = 0.0, due = 0.0;
     };
@@ -464,7 +466,8 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
         wxString name;
         std::vector<Row> row_a;
         int    count = 0;
-        double weight = 0.0, bought = 0.0, cost = 0.0, value = 0.0, due = 0.0;
+        MetalGrams weight;
+        double bought = 0.0, cost = 0.0, value = 0.0, due = 0.0;
     };
     std::vector<Person> person_a;
     Person total;
@@ -479,8 +482,8 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
         row.date     = row.is_own ? piece.m_out_date : asset_d.m_start_date.isoDate();
         row.name     = asset_d.m_name;
         row.occasion = piece.m_given_occasion;
-        row.karat    = GoldPiece::karat_name(piece.m_karat);
-        row.weight   = piece.m_weight;
+        row.purity   = piece.purity_name();
+        row.weight.add(piece, piece.m_weight);
         row.cost     = f.cost;
         row.value    = row.is_own ? f.value : 0.0;
         row.due      = f.due;
@@ -490,7 +493,7 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
         person.row_a.push_back(row);
         for (Person* sum_n : { &person, &total }) {
             ++sum_n->count;
-            sum_n->weight += row.weight;
+            sum_n->weight.add(row.weight);
             (row.is_own ? sum_n->cost : sum_n->bought) += row.cost;
             sum_n->value  += row.value;
             sum_n->due    += row.due;
@@ -505,14 +508,14 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
 
     auto total_cells = [](const Person& sum) {
         return std::vector<wxString>{
-            grams(sum.weight), money(sum.bought), money(sum.cost), money(sum.value), money(sum.due)
+            sum.weight.text("<br>"), money(sum.bought), money(sum.cost), money(sum.value), money(sum.due)
         };
     };
     const int cols = 10;
     hb.addDivContainer("shadow");
     hb.startTable();
     add_header(hb, {
-        _t("Date"), _t("Name"), _t("Occasion"), _t("How"), _t("Karat"), _t("Net Weight"),
+        _t("Date"), _t("Name"), _t("Occasion"), _t("How"), _t("Purity"), _t("Net Weight"),
         _t("Bought For"), _t("Cost of My Item"), _t("Value When Given"), _t("Left to Pay")
     }, 5);
     for (Person& person : person_a) {
@@ -534,7 +537,7 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
             hb.addTableCell(HTMLEncode(row.name));
             hb.addTableCell(HTMLEncode(row.occasion));
             hb.addTableCell(row.is_own ? _t("From My Jewellery") : _t("Bought as a Gift"));
-            hb.addTableCell(row.karat);
+            hb.addTableCell(row.purity);
             add_grams(hb, row.weight);
             add_money(hb, row.cost, !row.is_own);
             add_money(hb, row.cost, row.is_own);
@@ -556,8 +559,8 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
     add_note(hb, _t("What was bought as a gift is an expense. An item from your own jewellery shows what it cost you, and what it was worth on the day it was given. A gift that you received and gave to someone cost you nothing."));
     if (no_value > 0)
         add_note(hb, wxString::Format(wxPLURAL(
-            "%d item has no value when given, because there is no gold rate until that date, or it has no weight.",
-            "%d items have no value when given, because there is no gold rate until that date, or they have no weight.",
+            "%d item has no value when given, because there is no rate of its metal until that date, or it has no weight.",
+            "%d items have no value when given, because there is no rate of their metal until that date, or they have no weight.",
             no_value), no_value
         ));
     hb.endDiv();

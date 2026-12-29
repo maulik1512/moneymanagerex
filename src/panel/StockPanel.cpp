@@ -606,8 +606,8 @@ bool StockPanel::onlineQuoteRefresh(wxString& msg)
     );
     for (const auto& stock_d : stock_a) {
         const wxString symbol = stock_d.m_symbol.Upper();
-        // the user enters the gold rate
-        if (symbol.IsEmpty() || symbol == GoldRate::SYMBOL) continue;
+        // the user enters the rates of gold, silver and platinum
+        if (symbol.IsEmpty() || GoldRate::is_symbol(symbol)) continue;
         symbols[symbol] = stock_d.m_purchase_value;
     }
 
@@ -632,7 +632,7 @@ bool StockPanel::onlineQuoteRefresh(wxString& msg)
             stock_d.m_symbol.Upper()
         );
         if (it == stocks_data.end()) {
-            if (stock_d.m_symbol == GoldRate::SYMBOL) continue;
+            if (GoldRate::is_symbol(stock_d.m_symbol)) continue;
             nonYahooSymbols[stock_d.m_symbol.Upper()] = 0;
             continue;
         }
