@@ -96,12 +96,30 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 14, true, _n("Belongs To"),      100, _FL, true,  false },
         { 15, true, _n("Left to Pay"),     100, _FR, true,  false },
         { 16, true, _n("Melted Balance"),  110, _FR, true,  false },
+        { 17, true, _n("Value When Received"), 140, _FR, true, false },
+    };
+    static const std::vector<ListColumnInfo> info_gifts = {
+        { 0, true, _n("Icon"),             25,  _FL, false, false },
+        { 1, true, _n("Date"),             90,  _FL, true,  false },
+        { 2, true, _n("Name"),             180, _FL, true,  true  },
+        { 3, true, _n("Given To"),         120, _FL, true,  true  },
+        { 4, true, _n("Occasion"),         110, _FL, true,  true  },
+        { 5, true, _n("Purity"),           60,  _FR, true,  false },
+        { 6, true, _n("Gold Weight"),      90,  _FR, true,  false },
+        { 7, true, _n("How"),              150, _FL, true,  false },
+        { 8, true, _n("Bought For"),       110, _FR, true,  false },
+        { 9, true, _n("Cost of My Item"),  120, _FR, true,  false },
+        { 10, true, _n("Value When Given"), 130, _FR, true, false },
+        { 11, true, _n("Left to Pay"),     100, _FR, true,  false },
+        { 12, true, _n("Shop"),            120, _FL, true,  false },
+        { 13, true, _n("Notes"),           250, _FL, true,  true  },
     };
     switch (layout) {
     case LAYOUT_PLANS:     return info_plans;
     case LAYOUT_DIGITAL:   return info_digital;
     case LAYOUT_ENTRIES:   return info_entries;
     case LAYOUT_JEWELLERY: return info_jewellery;
+    case LAYOUT_GIFTS:     return info_gifts;
     default:               return info_all;
     }
 }
@@ -122,14 +140,25 @@ static wxListItemAttr* new_dim_attr(const wxListItemAttr& attr)
     );
 }
 
-// An amber text, which can be read on the background of the theme.
-static wxListItemAttr* new_melted_attr(const wxListItemAttr& attr)
-{
+// A coloured text, which can be read on the background of the theme.
+static wxListItemAttr* new_colour_attr(
+    const wxListItemAttr& attr, const wxColour& on_light, const wxColour& on_dark
+) {
     const wxColour bg = attr.GetBackgroundColour();
     const bool is_dark = (bg.Red() * 299 + bg.Green() * 587 + bg.Blue() * 114) < 128000;
-    return new wxListItemAttr(
-        is_dark ? wxColour(255, 183, 77) : wxColour(166, 84, 0), bg, wxNullFont
-    );
+    return new wxListItemAttr(is_dark ? on_dark : on_light, bg, wxNullFont);
+}
+
+// amber
+static wxListItemAttr* new_melted_attr(const wxListItemAttr& attr)
+{
+    return new_colour_attr(attr, wxColour(166, 84, 0), wxColour(255, 183, 77));
+}
+
+// violet
+static wxListItemAttr* new_gift_attr(const wxListItemAttr& attr)
+{
+    return new_colour_attr(attr, wxColour(123, 31, 162), wxColour(206, 147, 216));
 }
 
 GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
@@ -138,12 +167,14 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     w_dim_attr2(new_dim_attr(*w_attr2)),
     w_melted_attr1(new_melted_attr(*w_attr1)),
     w_melted_attr2(new_melted_attr(*w_attr2)),
+    w_gift_attr1(new_gift_attr(*w_attr1)),
+    w_gift_attr2(new_gift_attr(*w_attr2)),
     w_panel(panel)
 {
     mmImage::themeMetaColour(this, mmImage::COLOR_LISTPANEL);
 
     static const wxString name_a[] = {
-        "GOLD", "GOLD_PLANS", "GOLD_DIGITAL", "GOLD_ENTRIES", "GOLD_JEWELLERY"
+        "GOLD", "GOLD_PLANS", "GOLD_DIGITAL", "GOLD_ENTRIES", "GOLD_JEWELLERY", "GOLD_GIFTS"
     };
     m_setting_name = name_a[layout];
     o_sort_prefix  = m_setting_name;
@@ -152,11 +183,11 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     if (layout == LAYOUT_PLANS)
         m_col_id_nr = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 12, 10 };
     if (layout == LAYOUT_JEWELLERY)
-        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 7, 15, 16, 2, 13, 14, 8, 9 };
+        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 17, 7, 15, 16, 2, 13, 14, 8, 9 };
     if (layout != LAYOUT_ALL) {
         // by name; the entries by date, the latest first
         m_sort_col_id = { 1 };
-        m_sort_asc    = { layout != LAYOUT_ENTRIES };
+        m_sort_asc    = { layout != LAYOUT_ENTRIES && layout != LAYOUT_GIFTS };
     }
     createColumns();
 }
@@ -180,6 +211,8 @@ int GoldList::OnGetItemImage(long item) const
 wxListItemAttr* GoldList::OnGetItemAttr(long row) const
 {
     const GoldPanel::Row* row_n = w_panel->row(row);
+    if (row_n && !row_n->is_dim && row_n->is_gift)
+        return (row % 2) ? w_gift_attr2.get() : w_gift_attr1.get();
     if (!row_n || !row_n->is_dim)
         return ListBase::OnGetItemAttr(row);
     if (row_n->is_melted)

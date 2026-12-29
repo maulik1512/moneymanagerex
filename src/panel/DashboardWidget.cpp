@@ -884,9 +884,15 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
     }
 
     int count = 0;
+    double given = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
-        m_jewellery += AssetModel::instance().get_data_value(asset_d).second;
-        if (!GoldPiece::find(asset_d.m_id).is_out())
+        const double value = AssetModel::instance().get_data_value(asset_d).second;
+        const GoldPiece piece = GoldPiece::find(asset_d.m_id);
+        if (piece.is_given())
+            given += value;
+        else
+            m_jewellery += value;
+        if (piece.is_owned())
             ++count;
     }
     // also the value of melted jewellery, and what is still to be paid
@@ -895,6 +901,12 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
             _t("Jewellery"),
             wxString::Format(wxPLURAL("%d item", "%d items", count), count), m_jewellery
         );
+    // a gift for somebody is not the user's, but it may still have to be paid
+    if (std::abs(given) >= 0.005)
+        add_row(wxString::Format("gold:%d", static_cast<int>(GoldPanel::PAGE_GIFTS)),
+            _t("Gifts Given"), _t("Left to Pay"), given
+        );
+    m_jewellery += given;
 
     if (body.empty())
         return "";

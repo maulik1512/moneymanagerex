@@ -130,6 +130,7 @@ int64 GoldPlan::gain_category()       { return category_id(s_gain_name); }
 int64 GoldPlan::loss_category()       { return category_id(s_loss_name); }
 int64 GoldPlan::purchase_category()   { return category_id("Jewellery Purchase"); }
 int64 GoldPlan::digital_category()    { return category_id("Digital Gold"); }
+int64 GoldPlan::gift_category()       { return category_id("Gifts Given"); }
 
 int64 GoldPlan::payee(const wxString& name)
 {

@@ -55,6 +55,11 @@ public:
         ForecastReport,
         BugReport,
         CategoryOverTimePerformance,
+        // custom reports use their own ids, so these are far away
+        JewellerySummary = 90001,
+        JewellerySold,
+        JewelleryCharges,
+        JewelleryGifts,
         NONE = -1
     };
 

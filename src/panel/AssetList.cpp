@@ -230,6 +230,11 @@ void AssetList::onDeleteAsset(wxCommandEvent& /*event*/)
             ),
             _t("Jewellery & Gold")
         );
+    if (GoldPiece::find(w_panel->m_asset_a[m_selected_row].m_id).m_to_give)
+        return mmErrorDialogs::MessageWarning(this,
+            _t("This item was bought as a gift for someone. Delete it in Gifts Given, together with its payments."),
+            _t("Jewellery & Gold")
+        );
 
     wxMessageDialog msgDlg(this,
         _t("Do you want to delete the asset?"),

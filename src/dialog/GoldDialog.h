@@ -32,7 +32,9 @@ enum class GoldAction
     DIGITAL_DELETE,
     // id: asset
     PIECE_NEW, PIECE_EDIT, PIECE_OUT, PIECE_OWNED, PIECE_DELETE,
-    // types of jewellery, and shops
+    // buy something for somebody else
+    PIECE_GIVE,
+    // types of jewellery, shops and persons
     LISTS,
     RATE
 };

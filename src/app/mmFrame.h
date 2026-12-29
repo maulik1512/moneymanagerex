@@ -290,6 +290,8 @@ public:
     // ask the user and save, then refresh the navigator and the page
     void runGoldAction(GoldAction action, int64 id);
     void openGoldPage(int64 page);
+    // type: GoldReport::TYPE
+    void openGoldReport(int type);
 
     void SetNavTreeSelection(wxTreeItemId id);
     wxTreeItemId GetNavTreeSelection() const;

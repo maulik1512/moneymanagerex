@@ -4033,6 +4033,9 @@ wxTreeItemId mmFrame::addNavTreeGold(const wxTreeItemId& root)
     addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_JEWELLERY),
         m_nav_jewellery_img, mmTreeItemData::GOLD, GoldPanel::PAGE_JEWELLERY
     );
+    addNavTreeItem(section, GoldPanel::page_name(GoldPanel::PAGE_GIFTS),
+        m_nav_jewellery_img, mmTreeItemData::GOLD, GoldPanel::PAGE_GIFTS
+    );
     return section;
 }
 
@@ -4046,7 +4049,12 @@ wxTreeItemId mmFrame::findNavTreeItem(const wxTreeItemId& parent, int type, int6
         const mmTreeItemData* data_n = dynamic_cast<mmTreeItemData*>(
             m_nav_tree_ctrl->GetItemData(child)
         );
-        if (data_n && data_n->getType() == type && data_n->getId() == id)
+        // a report has its id in the report
+        if (data_n && data_n->getType() == type && id == (
+            (type == mmTreeItemData::REPORT && data_n->getReport())
+                ? int64(static_cast<int>(data_n->getReport()->getReportId()))
+                : data_n->getId()
+        ))
             return child;
         wxTreeItemId found = findNavTreeItem(child, type, id);
         if (found.IsOk())
@@ -4103,6 +4111,30 @@ void mmFrame::openGoldPage(int64 page)
     });
 }
 
+void mmFrame::openGoldReport(int type)
+{
+    // the current page may be the sender: do not delete it yet
+    CallAfter([this, type]() {
+        if (!m_db)
+            return;
+        const GoldReport::TYPE report_type = static_cast<GoldReport::TYPE>(type);
+        const wxTreeItemId item = findNavTreeItem(
+            m_nav_tree_ctrl->GetRootItem(), mmTreeItemData::REPORT,
+            int64(static_cast<int>(GoldReport::type_id(report_type)))
+        );
+        if (item.IsOk()) {
+            // this opens the report
+            m_nav_tree_ctrl->EnsureVisible(item);
+            m_nav_tree_ctrl->SelectItem(item);
+            return;
+        }
+        // the jewellery reports are hidden in the navigator
+        activeReport_ = false;
+        gotoAccountID_ = -1;
+        createReportsPage(new GoldReport(report_type), true);
+    });
+}
+
 void mmFrame::runGoldAction(GoldAction action, int64 id)
 {
     CallAfter([this, action, id]() {
@@ -4123,7 +4155,9 @@ void mmFrame::refreshAfterGold()
         );
         if (data_n) {
             type = data_n->getType();
-            id = data_n->getId();
+            id = (type == mmTreeItemData::REPORT && data_n->getReport())
+                ? int64(static_cast<int>(data_n->getReport()->getReportId()))
+                : data_n->getId();
         }
     }
     selectedItemData_ = nullptr;
@@ -4161,6 +4195,8 @@ void mmFrame::showGoldPopupMenu(int64 page, const wxPoint& pt)
         item_a.push_back({ GoldAction::DIGITAL_NEW, _tu("New &Digital Gold…") });
     if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_JEWELLERY)
         item_a.push_back({ GoldAction::PIECE_NEW, _tu("New &Jewellery…") });
+    if (page == GoldPanel::PAGE_ALL || page == GoldPanel::PAGE_GIFTS)
+        item_a.push_back({ GoldAction::PIECE_GIVE, _tu("New &Gift for Someone…") });
     item_a.push_back({ GoldAction::RATE, _tu("Gold &Rate…") });
     for (size_t i = 0; i < item_a.size(); ++i)
         menu.Append(static_cast<int>(i) + 1, item_a[i].second);
@@ -4822,6 +4858,20 @@ void mmFrame::DoUpdateReportNavigation(wxTreeItemId& parent_item)
 
     ///////////////////////////////////////////////////////////////////
 
+    if (GoldPiece::has_any() && hidden_reports.Index("Jewellery") == wxNOT_FOUND)
+    {
+        wxTreeItemId jewellery = m_nav_tree_ctrl->AppendItem(parent_item, _t("Jewellery"), mmImage::img::PIECHART_PNG, mmImage::img::PIECHART_PNG);
+        m_nav_tree_ctrl->SetItemData(jewellery, new mmTreeItemData(mmTreeItemData::MENU_REPORT, "Jewellery"));
+
+        for (int type = 0; type < GoldReport::TYPE_SIZE; ++type) {
+            GoldReport* report = new GoldReport(static_cast<GoldReport::TYPE>(type));
+            wxTreeItemId item = m_nav_tree_ctrl->AppendItem(jewellery, report->getTitle(), mmImage::img::PIECHART_PNG, mmImage::img::PIECHART_PNG);
+            m_nav_tree_ctrl->SetItemData(item, new mmTreeItemData(report->getTitle(false), report));
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////
+
     if (hidden_reports.Index("My Usage") == wxNOT_FOUND)
     {
         wxTreeItemId myusage = m_nav_tree_ctrl->AppendItem(parent_item, _t("My Usage"), mmImage::img::PIECHART_PNG, mmImage::img::PIECHART_PNG);
@@ -4970,6 +5020,7 @@ void mmFrame::mmDoHideReportsDialog()
         "Categories",
         "Forecast Report",
         "Income vs Expenses",
+        "Jewellery",
         "My Usage",
         "Payees",
         "Summary of Accounts",

@@ -33,6 +33,7 @@ static const wxString s_piece_prefix   = "GOLD_PIECE_";
 static const wxString s_resale_key     = "GOLD_STONE_RESALE";
 static const wxString s_types_key      = "GOLD_TYPES";
 static const wxString s_shops_key      = "GOLD_SHOPS";
+static const wxString s_persons_key    = "GOLD_PERSONS";
 static const double   s_cent           = 0.005;
 static const double   s_gram           = 0.00005;
 static const std::size_t s_never       = static_cast<std::size_t>(-1);
@@ -367,6 +368,21 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
         piece.m_is_melted = j_doc["MELT"].GetBool() && piece.is_out();
     read_number("MELT_VALUE",   piece.m_melt_value);
     read_text(  "MELT_SHOP",    piece.m_melt_shop);
+    read_text(  "GIFT_FROM",      piece.m_gift_from);
+    read_text(  "GIFT_OCCASION",  piece.m_gift_occasion);
+    read_number("GIFT_GOLD",      piece.m_gift_gold);
+    read_number("GIFT_VALUE",     piece.m_gift_value);
+    read_text(  "GIVEN_TO",       piece.m_given_to);
+    read_text(  "GIVEN_OCCASION", piece.m_given_occasion);
+    if (j_doc.HasMember("TO_GIVE") && j_doc["TO_GIVE"].IsBool())
+        piece.m_to_give = j_doc["TO_GIVE"].GetBool();
+    if (j_doc.HasMember("GIVE_TRX") && j_doc["GIVE_TRX"].IsArray()) {
+        const auto& j_array = j_doc["GIVE_TRX"];
+        for (auto it = j_array.Begin(); it != j_array.End(); ++it) {
+            if (it->IsInt64())
+                piece.m_give_trx_a.push_back(int64(static_cast<wxLongLong_t>(it->GetInt64())));
+        }
+    }
     if (j_doc.HasMember("MELTED") && j_doc["MELTED"].IsArray()) {
         const auto& j_array = j_doc["MELTED"];
         for (auto it = j_array.Begin(); it != j_array.End(); ++it) {
@@ -501,6 +517,25 @@ bool GoldPiece::save() const
         write_number("MELT_VALUE", m_melt_value);
         write_text("MELT_SHOP", m_melt_shop);
     }
+    if (m_is_gift) {
+        write_text("GIFT_FROM", m_gift_from);
+        write_text("GIFT_OCCASION", m_gift_occasion);
+        write_number("GIFT_GOLD", m_gift_gold);
+        write_number("GIFT_VALUE", m_gift_value);
+    }
+    if (is_given()) {
+        write_text("GIVEN_TO", m_given_to);
+        write_text("GIVEN_OCCASION", m_given_occasion);
+    }
+    if (m_to_give) {
+        json_writer.Key("TO_GIVE");
+        json_writer.Bool(true);
+        json_writer.Key("GIVE_TRX");
+        json_writer.StartArray();
+        for (const int64& trx_id : m_give_trx_a)
+            json_writer.Int64(trx_id.GetValue());
+        json_writer.EndArray();
+    }
     json_writer.EndObject();
 
     const wxString key = s_piece_prefix + m_asset_id.ToString();
@@ -565,6 +600,13 @@ void GoldPiece::apply_value(
         return;
     const GoldPiece piece = find(asset_d.m_id);
     const GoldPiece::Bill b = piece.bill();
+    if (piece.m_to_give) {
+        // it was never owned, but what is still to be paid is not free money
+        const double owed = piece.m_pay_later
+            ? piece.due(b, linked(asset_d, date), date) : 0.0;
+        value = { 0.0 - owed, 0.0 - owed };
+        return;
+    }
     const Linked l = linked(trx_a);
     // this money is still in an account of the user, but it is not free
     const double due = piece.due(b, l, date);
@@ -583,6 +625,9 @@ void GoldPiece::apply_value(
         value.second += cost - value.first;
         value.first = cost;
     }
+    const double received = piece.m_is_gift ? piece.received_value(b) : 0.0;
+    if (received > 0)
+        value = { received, received };
 
     const double stones = piece.stone_value(b);
     if (piece.pure_grams() > 0) {
@@ -601,15 +646,95 @@ void GoldPiece::apply_value(
 
 GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d, const mmDate& date)
 {
+    std::vector<int64> trx_id_a;
+    const auto& piece_m = gold_pieces().piece_m;
+    const auto it = piece_m.find(asset_d.m_id);
+    if (it != piece_m.end() && it->second.m_to_give)
+        trx_id_a = it->second.m_give_trx_a;
+    else {
+        for (const TrxLinkData& tl_d : TrxLinkModel::instance().find_ref_data_a(
+            AssetModel::s_ref_type, asset_d.m_id
+        ))
+            trx_id_a.push_back(tl_d.m_trx_id);
+    }
     TrxModel::DataA trx_a;
-    for (const TrxLinkData& tl_d : TrxLinkModel::instance().find_ref_data_a(
-        AssetModel::s_ref_type, asset_d.m_id
-    )) {
-        const TrxData* trx_n = TrxModel::instance().get_idN_data_n(tl_d.m_trx_id);
+    for (const int64& trx_id : trx_id_a) {
+        // a payment may have been deleted in its account
+        const TrxData* trx_n = TrxModel::instance().get_idN_data_n(trx_id);
         if (trx_n && trx_n->m_date() <= date)
             trx_a.push_back(*trx_n);
     }
     return linked(trx_a);
+}
+
+double GoldPiece::received_value(const Bill& b) const
+{
+    // without a rate or a total, the parts are not a bill
+    if (b.is_known && (m_total > 0 || m_rate > 0))
+        return b.total;
+    // the stones alone are not the value of a piece with gold
+    if (pure_grams() <= 0 || m_gift_gold > 0) {
+        const double sum = m_gift_gold + m_diamond_cost + m_stone_cost;
+        if (sum > 0)
+            return sum;
+    }
+    return m_gift_value;
+}
+
+double GoldPiece::given_value(const Bill& b) const
+{
+    if (!is_out())
+        return 0.0;
+    const double rate = GoldRate::on(mmDate(m_out_date));
+    if (pure_grams() > 0 && rate <= 0)
+        return 0.0;
+    return gold_value(rate) + stone_value(b);
+}
+
+GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
+{
+    const mmDate today = mmDate::today();
+    Figures f;
+    f.bill   = bill();
+    f.linked = linked(asset_d);
+    f.cost   = cost(asset_d, f.bill, f.linked);
+    f.base   = m_is_gift ? received_value(f.bill) : f.cost;
+    // the same as in apply_value(), which has only the payments until today
+    if (m_pay_later)
+        f.due = due(f.bill, linked(asset_d, today), today);
+    f.melted_left = melted_left(today);
+    if (m_to_give)
+        f.value = f.cost;
+    else if (m_is_melted)
+        f.value = m_melt_value;
+    else if (is_given())
+        f.value = given_value(f.bill);
+    else if (is_out())
+        f.value = f.linked.received;
+    else
+        // what is still to be paid does not change the value of the piece
+        f.value = AssetModel::instance().get_data_value(asset_d).second + f.due;
+    f.has_gain = f.base > 0 && !is_given();
+    f.gain = f.has_gain ? f.value - f.base : 0.0;
+    return f;
+}
+
+bool GoldPiece::has_any()
+{
+    return !gold_pieces().piece_m.empty();
+}
+
+wxArrayString GoldPiece::occasions()
+{
+    wxArrayString text_a;
+    for (const auto& it : gold_pieces().piece_m) {
+        for (const wxString* text_n : { &it.second.m_gift_occasion, &it.second.m_given_occasion }) {
+            if (!text_n->empty() && text_a.Index(*text_n, false) == wxNOT_FOUND)
+                text_a.Add(*text_n);
+        }
+    }
+    text_a.Sort();
+    return text_a;
 }
 
 GoldPiece::Linked GoldPiece::linked(const TrxModel::DataA& trx_a)
@@ -727,7 +852,8 @@ double GoldPiece::paid(const AssetData& asset_d, const Linked& l) const
 
 static const wxString& names_key(GoldNames::KIND kind)
 {
-    return (kind == GoldNames::TYPES) ? s_types_key : s_shops_key;
+    return (kind == GoldNames::TYPES) ? s_types_key :
+        (kind == GoldNames::SHOPS) ? s_shops_key : s_persons_key;
 }
 
 // The names that were entered. The usual types are there from the beginning.
@@ -778,6 +904,8 @@ static std::vector<wxString*> name_fields(GoldNames::KIND kind, GoldPiece& piece
 {
     if (kind == GoldNames::TYPES)
         return { &piece.m_category };
+    if (kind == GoldNames::PERSONS)
+        return { &piece.m_owner, &piece.m_gift_from, &piece.m_given_to };
     return { &piece.m_shop, &piece.m_melt_shop };
 }
 
@@ -801,7 +929,7 @@ wxArrayString GoldNames::find_all(KIND kind)
                 name_a.Add(*name_n);
         }
     }
-    if (kind == SHOPS)
+    if (kind != TYPES)
         std::sort(name_a.begin(), name_a.end(), [](const wxString& x, const wxString& y) {
             return x.CmpNoCase(y) < 0;
         });

@@ -38,7 +38,8 @@ public:
         LAYOUT_PLANS,
         LAYOUT_DIGITAL,
         LAYOUT_ENTRIES,
-        LAYOUT_JEWELLERY
+        LAYOUT_JEWELLERY,
+        LAYOUT_GIFTS
     };
     enum ICON {
         ICON_PLAN = 0,
@@ -54,6 +55,8 @@ private:
     wxSharedPtr<wxListItemAttr> w_dim_attr1, w_dim_attr2;
     // melted jewellery
     wxSharedPtr<wxListItemAttr> w_melted_attr1, w_melted_attr2;
+    // gifts that were received
+    wxSharedPtr<wxListItemAttr> w_gift_attr1, w_gift_attr2;
 
     GoldPanel* w_panel = nullptr;
 

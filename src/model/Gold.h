@@ -135,6 +135,21 @@ struct GoldPiece
         wxString m_date;
     };
 
+    // What the pages and the reports show for a piece today.
+    struct Figures
+    {
+        Bill   bill;
+        Linked linked;
+        double cost        = 0.0;   // the money spent; a gift has none
+        // for the gain: the cost, or the value of a gift when it was received
+        double base        = 0.0;
+        double value       = 0.0;   // today, or when it was sold, melted or given
+        bool   has_gain    = false; // the base is known, and it was not given
+        double gain        = 0.0;
+        double due         = 0.0;   // still to be paid
+        double melted_left = 0.0;   // still owed by the shop
+    };
+
     int64    m_asset_id    = -1;
     double   m_weight      = 0.0;    // net gold, in grams
     double   m_gross       = 0.0;    // with stones, in grams
@@ -171,6 +186,22 @@ struct GoldPiece
     double   m_melt_value   = 0.0;
     wxString m_melt_shop;
 
+    // If it was received as a gift. Nothing was paid; these are used only to
+    // know what it was worth on that day, if there is no bill.
+    wxString m_gift_from;
+    wxString m_gift_occasion;
+    double   m_gift_gold    = 0.0;   // of the gold, without stones
+    double   m_gift_value   = 0.0;   // of the whole piece
+
+    // If it was given to somebody (m_given), or bought for somebody (m_to_give).
+    // A piece that was bought for somebody was never owned. Its payments are
+    // ordinary expenses without a link to the asset, so the asset has no value,
+    // also in the official MMEX.
+    wxString m_given_to;
+    wxString m_given_occasion;
+    bool     m_to_give      = false;
+    std::vector<int64> m_give_trx_a; // the payments, if m_to_give
+
     // not stored
     bool     m_is_minted   = false;  // the bill has only the charges
     bool     m_has_origin  = false;  // it is known whether it was a gift
@@ -185,6 +216,9 @@ struct GoldPiece
 
     // what was sold, given or melted
     bool is_out() const { return !m_out_date.empty(); }
+    bool is_owned() const { return !is_out() && !m_to_give; }
+    // it belongs to somebody else now
+    bool is_given() const { return m_to_give || (is_out() && m_given); }
     bool save() const;
     static bool remove(int64 asset_id);
 
@@ -200,6 +234,17 @@ struct GoldPiece
     double cost(const AssetData& asset_d) const;
     double cost(const AssetData& asset_d, const Bill& b) const;
     double cost(const AssetData& asset_d, const Bill& b, const Linked& l) const;
+
+    // What a gift was worth when it was received: the total of the bill, or else
+    // the amounts that were typed for gold and stones, or for all; 0 if unknown.
+    double received_value(const Bill& b) const;
+    // the value on the day it was given; 0 if there was no gold rate
+    double given_value(const Bill& b) const;
+    auto figures(const AssetData& asset_d) const -> Figures;
+    // the occasions of all gifts
+    static auto occasions() -> wxArrayString;
+    // there is at least one piece with details
+    static bool has_any();
 
     // the percentage of the cost that stones count for; one setting for all
     static int stone_resale();
@@ -232,11 +277,11 @@ struct GoldPiece
     double melted_left(const mmDate& date = mmDate::max()) const;
 };
 
-// The names of jewellery types and shops: those that were entered, and those
-// that are used in a piece. Upper and lower case letters are the same.
+// The names of jewellery types, shops and persons: those that were entered, and
+// those that are used in a piece. Upper and lower case letters are the same.
 struct GoldNames
 {
-    enum KIND { TYPES = 0, SHOPS };
+    enum KIND { TYPES = 0, SHOPS, PERSONS, KIND_SIZE };
 
     static auto find_all(KIND kind) -> wxArrayString;
     // the number of pieces that have this name

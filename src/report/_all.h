@@ -24,6 +24,7 @@
 #include "CategoryReport.h"
 #include "FlowReport.h"
 #include "ForecastReport.h"
+#include "GoldReport.h"
 #include "InExReport.h"
 #include "PayeeReport.h"
 #include "StocksReport.h"

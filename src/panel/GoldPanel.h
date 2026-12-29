@@ -38,7 +38,9 @@ class GoldPanel : public PanelBase
 
 public:
     // Ids of the pages. An id > 0 is a digital gold account.
-    enum PAGE { PAGE_ALL = -1, PAGE_PLANS = -2, PAGE_DIGITAL = -3, PAGE_JEWELLERY = -4 };
+    enum PAGE {
+        PAGE_ALL = -1, PAGE_PLANS = -2, PAGE_DIGITAL = -3, PAGE_JEWELLERY = -4, PAGE_GIFTS = -5
+    };
     // Used with MENU_GOTOACCOUNT. It must not overlap with mmNavigatorItem.
     static const int GOTO_ID = 100001;
 
@@ -55,11 +57,13 @@ private:
         wxString info;          // shown below the buttons
         bool has_gain = false;  // a plan with a gain or loss
         bool is_melted = false; // jewellery; it is not owned any more
+        bool is_gift   = false; // jewellery that was received as a gift
+        bool is_given  = false; // it was the user's own jewellery
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
     {
-        enum KIND { KIND_ACTION = 0, KIND_OPEN };
+        enum KIND { KIND_ACTION = 0, KIND_OPEN, KIND_REPORTS };
         KIND       kind = KIND_ACTION;
         GoldAction action = GoldAction::RATE;
         wxString   button;
@@ -103,13 +107,13 @@ private:
     void loadDigital();
     void loadEntries();
     void loadJewellery();
+    void loadGifts();
     // a weight of zero is left out
-    void showGoldTotals(
-        double value, double cost, double gain, double weight, double pure = 0.0,
-        const std::vector<GoldTotals::Item>& more_a = {}
+    static void add_weights(
+        std::vector<GoldTotals::Item>& item_a, double weight, double pure = 0.0
     );
     static auto jewellery_info(
-        const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Linked& linked
+        const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Figures& figures
     ) -> wxString;
 
     auto row(long item) const -> const Row*;
@@ -119,6 +123,7 @@ private:
 
     void updateBottomPanel();
     void showPopupMenu(wxWindow* win, const wxPoint& pos);
+    void showReportMenu(wxWindow* win, const wxPoint& pos);
     void runCommand(const Command& command);
     void onListItemActivated();
     bool deleteSelected();

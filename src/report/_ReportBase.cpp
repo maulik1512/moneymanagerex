@@ -72,6 +72,10 @@ void ReportBase::setReportParameters(ReportBase::REPORT_ID report_id)
     case ForecastReport:              m_parameters = M_DATE_RANGE; break;
     case BugReport:                   m_parameters = M_NONE; break;
     case CategoryOverTimePerformance: m_parameters = M_MONTHS | M_ACCOUNT | M_CHART; break;
+    case JewellerySummary:            m_parameters = M_CHART | M_GENERIC_SELECTION; break;
+    case JewellerySold:               m_parameters = M_NONE; break;
+    case JewelleryCharges:            m_parameters = M_GENERIC_SELECTION; break;
+    case JewelleryGifts:              m_parameters = M_NONE; break;
     default:                          m_parameters = M_NONE; break;
     }
 }

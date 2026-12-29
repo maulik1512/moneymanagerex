@@ -476,6 +476,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     report/ForecastReport.h
     report/GeneralGroupReport.cpp
     report/GeneralGroupReport.h
+    report/GoldReport.cpp
+    report/GoldReport.h
     report/InExReport.cpp
     report/InExReport.h
     report/PayeeReport.cpp

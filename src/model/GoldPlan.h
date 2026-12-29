@@ -79,6 +79,8 @@ struct GoldPlan
     static auto loss_category() -> int64;
     static auto purchase_category() -> int64;
     static auto digital_category() -> int64;
+    // jewellery that was bought for somebody else; an expense
+    static auto gift_category() -> int64;
     static auto payee(const wxString& name) -> int64;
 
     bool save() const;

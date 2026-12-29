@@ -19,7 +19,7 @@
 #include "GoldTotals.h"
 
 // the most that a page shows
-static const size_t s_pairs = 8;
+static const size_t s_pairs = 11;
 
 GoldTotals::GoldTotals(wxWindow* win) :
     w_sizer(new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES))
