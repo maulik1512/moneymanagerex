@@ -772,6 +772,8 @@ void GoldPanel::loadJewellery()
         const double stones = piece.is_out() ? 0.0 : piece.stone_value(f.bill);
         const double gross = (piece.m_gross > 0) ? piece.m_gross : 0.0;
         const wxString gain_percent = f.has_gain ? percent(f.gain, f.base) : wxString("");
+        // the colour of a row is not about its gain, so the sign is always shown
+        const wxString plus = (f.has_gain && f.gain >= s_cent) ? "+" : "";
 
         wxString status = piece.status_name(false);
         if (piece.is_out())
@@ -793,8 +795,8 @@ void GoldPanel::loadJewellery()
             { grams(gross), gross }, { grams(piece.m_weight), piece.m_weight },
             cell(f.full_cost > 0, f.full_cost), cell(f.paid > 0, f.paid), cell(f.left > 0, f.left),
             cell(has_metal, metal), cell(stones > 0, stones), cell(true, f.value),
-            cell(f.has_gain, f.gain),
-            { gain_percent, gain_percent.empty() ? 0.0 : f.gain / f.base },
+            { f.has_gain ? plus + money(f.gain) : wxString(""), f.gain },
+            { gain_percent.empty() ? wxString("") : plus + gain_percent, gain_percent.empty() ? 0.0 : f.gain / f.base },
             { status }, cell(f.melted_left > 0, f.melted_left), { asset_d.m_notes },
             { piece.m_owner }, { piece.m_billing_name }
         };

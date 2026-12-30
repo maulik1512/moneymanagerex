@@ -82,6 +82,11 @@ private:
     // override wxListCtrl
     virtual auto OnGetItemText(long item, long col_nr) const -> wxString override;
     virtual int  OnGetItemImage(long item) const override;
+#ifdef __WXMSW__
+    // draws a line through the rows of exchanged jewellery
+    virtual bool MSWOnNotify(int idCtrl, WXLPARAM lParam, WXLPARAM* result) override;
+    void drawExchangedLine(WXHDC hdc, long row) const;
+#endif
 
     // show the rows of the panel again, and select those with these ids
     void doRefreshItems(const std::vector<int64>& select_id_a);

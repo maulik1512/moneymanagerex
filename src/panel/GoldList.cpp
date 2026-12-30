@@ -24,6 +24,10 @@
 #include "util/mmImage.h"
 #include "model/SettingModel.h"
 
+#ifdef __WXMSW__
+#include <wx/msw/wrapcctl.h>
+#endif
+
 wxBEGIN_EVENT_TABLE(GoldList, ListBase)
     EVT_RIGHT_DOWN(                   GoldList::onMouseRightClick)
     EVT_LEFT_DOWN(                    GoldList::onListLeftClick)
@@ -168,22 +172,22 @@ static wxListItemAttr* new_melted_attr(const wxListItemAttr& attr)
     return new_colour_attr(attr, wxColour(166, 84, 0), wxColour(255, 183, 77));
 }
 
-// green
+// red
 static wxListItemAttr* new_exchanged_attr(const wxListItemAttr& attr)
 {
-    return new_colour_attr(attr, wxColour(27, 113, 50), wxColour(129, 199, 132));
-}
-
-// violet
-static wxListItemAttr* new_gift_attr(const wxListItemAttr& attr)
-{
-    return new_colour_attr(attr, wxColour(123, 31, 162), wxColour(206, 147, 216));
+    return new_colour_attr(attr, wxColour(198, 40, 40), wxColour(255, 138, 128));
 }
 
 // blue
-static wxListItemAttr* new_returned_attr(const wxListItemAttr& attr)
+static wxListItemAttr* new_gift_attr(const wxListItemAttr& attr)
 {
     return new_colour_attr(attr, wxColour(21, 101, 192), wxColour(144, 202, 249));
+}
+
+// violet
+static wxListItemAttr* new_returned_attr(const wxListItemAttr& attr)
+{
+    return new_colour_attr(attr, wxColour(123, 31, 162), wxColour(206, 147, 216));
 }
 
 GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
@@ -280,6 +284,56 @@ wxListItemAttr* GoldList::OnGetItemAttr(long row) const
         return (row % 2) ? w_melted_attr2.get() : w_melted_attr1.get();
     return (row % 2) ? w_dim_attr2.get() : w_dim_attr1.get();
 }
+
+#ifdef __WXMSW__
+bool GoldList::MSWOnNotify(int idCtrl, WXLPARAM lParam, WXLPARAM* result)
+{
+    const bool is_done = ListBase::MSWOnNotify(idCtrl, lParam, result);
+
+    // the header sends the same notification
+    const NMHDR* header_n = reinterpret_cast<const NMHDR*>(lParam);
+    if (m_layout != LAYOUT_JEWELLERY || !w_panel ||
+        header_n->code != static_cast<UINT>(NM_CUSTOMDRAW) || header_n->hwndFrom != GetHwnd()
+    )
+        return is_done;
+
+    const NMCUSTOMDRAW& draw = reinterpret_cast<const NMLVCUSTOMDRAW*>(lParam)->nmcd;
+    if (draw.dwDrawStage != CDDS_ITEMPREPAINT && draw.dwDrawStage != CDDS_ITEMPOSTPAINT)
+        return is_done;
+    const long row = static_cast<long>(draw.dwItemSpec);
+    const GoldPanel::Row* row_n = (row >= 0 && row < GetItemCount()) ? w_panel->row(row) : nullptr;
+    if (!row_n || !row_n->is_exchanged)
+        return is_done;
+
+    // In the dark mode, wxWidgets has just painted the whole row, and there is no
+    // notification after it. Otherwise ask for one, and draw the line then.
+    if (draw.dwDrawStage == CDDS_ITEMPOSTPAINT || (is_done && (*result & CDRF_SKIPDEFAULT)))
+        drawExchangedLine(draw.hdc, row);
+    else {
+        *result = (is_done ? *result : CDRF_DODEFAULT) | CDRF_NOTIFYPOSTPAINT;
+        return true;
+    }
+    return is_done;
+}
+
+void GoldList::drawExchangedLine(WXHDC hdc, long row) const
+{
+    // the whole row, also what is scrolled out of the window
+    wxRect rect;
+    if (!GetItemRect(row, rect))
+        return;
+    const int width = std::max(FromDIP(1), 1);
+    // a little above the middle, so that a minus sign is not under the line
+    const int y = rect.y + rect.height / 2 - std::max(GetCharHeight() / 10, 1) - width / 2;
+    const RECT line = { rect.x, y, rect.x + rect.width, y + width };
+    const wxColour colour = w_exchanged_attr1->GetTextColour();
+    const HBRUSH brush = ::CreateSolidBrush(
+        RGB(colour.Red(), colour.Green(), colour.Blue())
+    );
+    ::FillRect(static_cast<HDC>(hdc), &line, brush);
+    ::DeleteObject(brush);
+}
+#endif
 
 void GoldList::doRefreshItems(const std::vector<int64>& select_id_a)
 {
