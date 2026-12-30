@@ -20,6 +20,7 @@
 #include "GoldPanel.h"
 
 #include "util/mmImage.h"
+#include "model/SettingModel.h"
 
 wxBEGIN_EVENT_TABLE(GoldList, ListBase)
     EVT_RIGHT_DOWN(                   GoldList::onMouseRightClick)
@@ -77,27 +78,33 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 6, true, _n("Account"),          150, _FL, true,  false },
         { 7, true, _n("Notes"),            250, _FL, true,  true  },
     };
+    // The order is the default order. The last two are hidden at first. Nothing is
+    // expandable: with so many columns, the name would become too narrow.
     static const std::vector<ListColumnInfo> info_jewellery = {
         { 0, true, _n("Icon"),             25,  _FL, false, false },
-        { 1, true, _n("Name"),             180, _FL, true,  true  },
-        { 2, true, _n("Date"),             90,  _FL, true,  false },
-        { 3, true, _n("Purity"),           90,  _FR, true,  false },
-        { 4, true, _n("Net Weight"),       90,  _FR, true,  false },
-        { 5, true, _n("Cost"),             110, _FR, true,  false },
-        { 6, true, _n("Value Today"),      110, _FR, true,  false },
-        { 7, true, _n("Gain/Loss"),        110, _FR, true,  false },
-        { 8, true, _n("Status"),           130, _FL, true,  false },
-        { 9, true, _n("Notes"),            250, _FL, true,  true  },
+        { 1, true, _n("Name"),             150, _FL, true,  false },
+        { 2, true, _n("Type"),             80,  _FL, true,  false },
+        { 3, true, _n("Qty"),              40,  _FR, true,  false },
+        { 4, true, _n("Shop"),             100, _FL, true,  false },
+        { 5, true, _n("Date"),             80,  _FL, true,  false },
+        { 6, true, _n("Metal"),            60,  _FL, true,  false },
+        { 7, true, _n("Purity"),           50,  _FR, true,  false },
+        { 8, true, _n("Gross Weight"),     85,  _FR, true,  false },
+        { 9, true, _n("Net Weight"),       80,  _FR, true,  false },
+        { 10, true, _n("Cost"),            95,  _FR, true,  false },
+        { 11, true, _n("Paid Amount"),     95,  _FR, true,  false },
+        { 12, true, _n("Left to Pay"),     95,  _FR, true,  false },
+        { 13, true, _n("Metal Value"),     95,  _FR, true,  false },
+        { 14, true, _n("Stone Value"),     90,  _FR, true,  false },
+        { 15, true, _n("Value Today"),     95,  _FR, true,  false },
+        { 16, true, _n("Gain/Loss"),       95,  _FR, true,  false },
+        { 17, true, _n("Gain/Loss %"),     80,  _FR, true,  false },
+        { 18, true, _n("Status"),          150, _FL, true,  false },
+        { 19, true, _n("Melted Balance"),  100, _FR, true,  false },
+        { 20, true, _n("Notes"),           220, _FL, true,  false },
         // the widths and the order are saved by id: add new columns at the end
-        { 10, true, _n("Jewellery Type"),  110, _FL, true,  false },
-        { 11, true, _n("Metal Value"),     110, _FR, true,  false },
-        { 12, true, _n("Stone Value"),     100, _FR, true,  false },
-        { 13, true, _n("Shop"),            120, _FL, true,  false },
-        { 14, true, _n("Belongs To"),      100, _FL, true,  false },
-        { 15, true, _n("Left to Pay"),     100, _FR, true,  false },
-        { 16, true, _n("Melted Balance"),  110, _FR, true,  false },
-        { 17, true, _n("Value When Received"), 140, _FR, true, false },
-        { 18, true, _n("Billing Name"),    110, _FL, true,  false },
+        { 21, true, _n("Belongs To"),      100, _FL, true,  false },
+        { 22, true, _n("Billing Name"),    110, _FL, true,  false },
     };
     static const std::vector<ListColumnInfo> info_gifts = {
         { 0, true, _n("Icon"),             25,  _FL, false, false },
@@ -114,6 +121,8 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 11, true, _n("Left to Pay"),     100, _FR, true,  false },
         { 12, true, _n("Shop"),            120, _FL, true,  false },
         { 13, true, _n("Notes"),           250, _FL, true,  true  },
+        // the widths and the order are saved by id: add new columns at the end
+        { 14, true, _n("Qty"),             45,  _FR, true,  false },
     };
     switch (layout) {
     case LAYOUT_PLANS:     return info_plans;
@@ -162,12 +171,20 @@ static wxListItemAttr* new_gift_attr(const wxListItemAttr& attr)
     return new_colour_attr(attr, wxColour(123, 31, 162), wxColour(206, 147, 216));
 }
 
+// blue
+static wxListItemAttr* new_returned_attr(const wxListItemAttr& attr)
+{
+    return new_colour_attr(attr, wxColour(21, 101, 192), wxColour(144, 202, 249));
+}
+
 GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     ListBase(parent_win, wxID_ANY),
     w_dim_attr1(new_dim_attr(*w_attr1)),
     w_dim_attr2(new_dim_attr(*w_attr2)),
     w_melted_attr1(new_melted_attr(*w_attr1)),
     w_melted_attr2(new_melted_attr(*w_attr2)),
+    w_returned_attr1(new_returned_attr(*w_attr1)),
+    w_returned_attr2(new_returned_attr(*w_attr2)),
     w_gift_attr1(new_gift_attr(*w_attr1)),
     w_gift_attr2(new_gift_attr(*w_attr2)),
     w_panel(panel)
@@ -175,7 +192,11 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     mmImage::themeMetaColour(this, mmImage::COLOR_LISTPANEL);
 
     static const wxString name_a[] = {
-        "GOLD", "GOLD_PLANS", "GOLD_DIGITAL", "GOLD_ENTRIES", "GOLD_JEWELLERY", "GOLD_GIFTS"
+        "GOLD", "GOLD_PLANS", "GOLD_DIGITAL", "GOLD_ENTRIES",
+        // The columns were numbered again. With the new name, an earlier order is
+        // not used, and the new one is shown once.
+        "GOLD_JEWELLERY_2",
+        "GOLD_GIFTS"
     };
     m_setting_name = name_a[layout];
     o_sort_prefix  = m_setting_name;
@@ -183,14 +204,24 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     m_col_id_nr    = ListColumnInfo::getListId(m_col_info_id);
     if (layout == LAYOUT_PLANS)
         m_col_id_nr = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 12, 10 };
-    if (layout == LAYOUT_JEWELLERY)
-        m_col_id_nr = { 0, 1, 10, 3, 4, 11, 12, 6, 5, 17, 7, 15, 16, 2, 13, 18, 14, 8, 9 };
+    if (layout == LAYOUT_GIFTS)
+        m_col_id_nr = { 0, 1, 2, 14, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
     if (layout != LAYOUT_ALL) {
         // by name; the entries by date, the latest first
         m_sort_col_id = { 1 };
         m_sort_asc    = { layout != LAYOUT_ENTRIES && layout != LAYOUT_GIFTS };
     }
+    const bool is_first = SettingModel::instance().getRaw("LIST_" + m_setting_name, "").empty();
     createColumns();
+
+    // hidden until the user shows them with the menu of the columns
+    if (layout == LAYOUT_JEWELLERY && is_first) {
+        for (int col_id : { 21, 22 }) {
+            m_col_hidden_id.insert(col_id);
+            SetColumnWidth(getColNr_Id(col_id), 0);
+        }
+        savePref();
+    }
 }
 
 int GoldList::getSortIcon(bool asc) const
@@ -216,6 +247,8 @@ wxListItemAttr* GoldList::OnGetItemAttr(long row) const
         return (row % 2) ? w_gift_attr2.get() : w_gift_attr1.get();
     if (!row_n || !row_n->is_dim)
         return ListBase::OnGetItemAttr(row);
+    if (row_n->is_returned)
+        return (row % 2) ? w_returned_attr2.get() : w_returned_attr1.get();
     if (row_n->is_melted)
         return (row % 2) ? w_melted_attr2.get() : w_melted_attr1.get();
     return (row % 2) ? w_dim_attr2.get() : w_dim_attr1.get();

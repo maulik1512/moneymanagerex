@@ -49,6 +49,8 @@ public:
     void hide() { w_sizer->ShowItems(false); }
     // The caller must call Layout() of the window afterwards.
     void show(const std::vector<Item>& item_a);
+    // the same for all of them; empty for none
+    void setToolTip(const wxString& text);
 };
 
 // Set the label of a button and make it as wide as the label needs.

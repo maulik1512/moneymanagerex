@@ -59,6 +59,7 @@ private:
         bool is_melted = false; // jewellery; it is not owned any more
         bool is_gift   = false; // jewellery that was received as a gift
         bool is_given  = false; // it was the user's own jewellery
+        bool is_returned = false; // jewellery; it went back to the shop
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
@@ -76,6 +77,7 @@ private:
     std::vector<Row> m_row_a;
     std::vector<Command> m_command_a;
     wxString m_tip;
+    wxString m_worth_text;  // how the jewellery is counted in all other totals
     std::unique_ptr<GoldTotals> m_totals;
 
     mmFrame*      w_frame    = nullptr;
@@ -108,10 +110,7 @@ private:
     void loadEntries();
     void loadJewellery();
     void loadGifts();
-    // a weight of zero is left out
-    static void add_weights(
-        std::vector<GoldTotals::Item>& item_a, const MetalGrams& net, const MetalGrams& pure
-    );
+
     // the page can have silver and platinum
     bool hasPieces() const {
         return m_page == PAGE_ALL || m_page == PAGE_JEWELLERY || m_page == PAGE_GIFTS;

@@ -162,16 +162,23 @@ struct GoldPiece
         Bill   bill;
         Linked linked;
         double cost        = 0.0;   // the money spent; a gift has none
-        // for the gain: the cost, or the value of a gift when it was received
+        // what is shown as the cost: also the value of a gift when it was received
+        double full_cost   = 0.0;
+        // for the gain: the same, but a piece that was returned before the whole
+        // bill was paid has cost only what was paid
         double base        = 0.0;
-        double value       = 0.0;   // today, or when it was sold, melted or given
+        double return_base = 0.0;   // the base, if the piece is returned
+        double value       = 0.0;   // today, or what it was sold, melted, etc. for
         bool   has_gain    = false; // the base is known, and it was not given
         double gain        = 0.0;
-        double due         = 0.0;   // still to be paid
+        double paid        = 0.0;   // all that is recorded, until today
+        double left        = 0.0;   // of the bill, if a payment is recorded
+        double due         = 0.0;   // the same, if it is taken off the total worth
         double melted_left = 0.0;   // still owed by the shop
     };
 
     int64    m_asset_id    = -1;
+    int      m_qty         = 1;      // how many items; all else is for the whole entry
     double   m_weight      = 0.0;    // of the metal only, in grams
     double   m_gross       = 0.0;    // with stones, in grams
     Metal::ID m_metal      = Metal::GOLD;
@@ -209,6 +216,9 @@ struct GoldPiece
     bool     m_is_melted    = false;
     double   m_melt_value   = 0.0;
     wxString m_melt_shop;
+    // If it was returned to the shop. The refund went to an account, as in a
+    // sale, or the shop keeps it; then m_is_melted is set too.
+    bool     m_is_returned  = false;
 
     // If it was received as a gift. Nothing was paid; these are used only to
     // know what it was worth on that day, if there is no bill.
@@ -238,7 +248,7 @@ struct GoldPiece
     static auto find_all() -> AssetModel::DataA;
 
 
-    // what was sold, given or melted
+    // what was sold, given, melted or returned
     bool is_out() const { return !m_out_date.empty(); }
     bool is_owned() const { return !is_out() && !m_to_give; }
     // it belongs to somebody else now
@@ -250,6 +260,13 @@ struct GoldPiece
     // in karat or in parts per 1000, see Metal; 0 if it is not of a metal
     double purity() const { return (m_metal == Metal::GOLD) ? m_karat : m_fineness; }
     auto purity_name() const -> const wxString { return Metal::purity_name(m_metal, purity()); }
+    // without the name of the metal
+    auto purity_text() const -> const wxString {
+        return (m_metal == Metal::GOLD) ? purity_name() : wxString::Format("%g", purity());
+    }
+    auto metal_name() const -> const wxString {
+        return (purity() > 0) ? Metal::name(m_metal) : wxString("");
+    }
     // for sorting: from pure gold down to platinum
     double purity_order() const { return purity() - 10000.0 * m_metal; }
     // The rates are for 24K and 999, so these are the pure metal.
@@ -296,6 +313,7 @@ struct GoldPiece
     );
     static auto linked(const AssetData& asset_d, const mmDate& date = mmDate::max()) -> Linked;
     static auto linked(const TrxModel::DataA& trx_a) -> Linked;
+    static auto linked_trx(const AssetData& asset_d) -> TrxModel::DataA;
     // what was paid or typed, without looking at the bill
     double paid(const AssetData& asset_d, const Linked& l) const;
 
@@ -303,7 +321,8 @@ struct GoldPiece
     double melted(const mmDate& date = mmDate::max()) const;
     // The part of the bill that was not paid; negative if too much was paid.
     double left(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
-    // the same, if the user has said that it will be paid later; or 0
+    // the same, if the user has said that it will be paid later; or 0. Nothing
+    // is due any more after the piece was returned.
     double due(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
 
     // the pieces that were paid with this melted piece

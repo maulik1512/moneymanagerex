@@ -19,7 +19,7 @@
 #include "GoldTotals.h"
 
 // the most that a page shows
-static const size_t s_pairs = 11;
+static const size_t s_pairs = 18;
 
 GoldTotals::GoldTotals(wxWindow* win) :
     w_sizer(new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES))
@@ -48,6 +48,18 @@ void GoldTotals::show(const std::vector<Item>& item_a)
         m_pair_a[i].w_value->SetLabelText(is_used ? item_a[i].second : wxString(""));
         m_pair_a[i].w_label->Show(is_used);
         m_pair_a[i].w_value->Show(is_used);
+    }
+}
+
+void GoldTotals::setToolTip(const wxString& text)
+{
+    for (const Pair& pair : m_pair_a) {
+        for (wxStaticText* w_text : { pair.w_label, pair.w_value }) {
+            if (text.empty())
+                w_text->UnsetToolTip();
+            else
+                w_text->SetToolTip(text);
+        }
     }
 }
 

@@ -389,6 +389,9 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
         if (j_doc.HasMember(key) && j_doc[key].IsString())
             text = wxString::FromUTF8(j_doc[key].GetString());
     };
+    double qty = 1.0;
+    read_number("QTY",          qty);
+    piece.m_qty = (qty >= 1.0 && qty < 1000000.0) ? static_cast<int>(qty) : 1;
     read_number("WEIGHT",       piece.m_weight);
     read_number("GROSS",        piece.m_gross);
     read_number("KARAT",        piece.m_karat);
@@ -433,6 +436,8 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
         piece.m_pay_later = j_doc["LATER"].GetBool();
     if (j_doc.HasMember("MELT") && j_doc["MELT"].IsBool())
         piece.m_is_melted = j_doc["MELT"].GetBool() && piece.is_out();
+    if (j_doc.HasMember("RETURNED") && j_doc["RETURNED"].IsBool())
+        piece.m_is_returned = j_doc["RETURNED"].GetBool() && piece.is_out();
     read_number("MELT_VALUE",   piece.m_melt_value);
     read_text(  "MELT_SHOP",    piece.m_melt_shop);
     read_text(  "GIFT_FROM",      piece.m_gift_from);
@@ -532,6 +537,8 @@ bool GoldPiece::save() const
         json_writer.String(text.utf8_str());
     };
     json_writer.StartObject();
+    json_writer.Key("QTY");
+    json_writer.Int(m_qty);
     write_number("WEIGHT",       m_weight);
     write_number("GROSS",        m_gross);
     // for an earlier version, the other metals are not gold
@@ -585,7 +592,12 @@ bool GoldPiece::save() const
         json_writer.Key("MELT");
         json_writer.Bool(true);
         write_number("MELT_VALUE", m_melt_value);
+    }
+    if (m_is_melted || m_is_returned)
         write_text("MELT_SHOP", m_melt_shop);
+    if (m_is_returned) {
+        json_writer.Key("RETURNED");
+        json_writer.Bool(true);
     }
     if (m_is_gift) {
         write_text("GIFT_FROM", m_gift_from);
@@ -714,7 +726,7 @@ void GoldPiece::apply_value(
     value.second -= due;
 }
 
-GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d, const mmDate& date)
+TrxModel::DataA GoldPiece::linked_trx(const AssetData& asset_d)
 {
     std::vector<int64> trx_id_a;
     const auto& piece_m = gold_pieces().piece_m;
@@ -731,10 +743,25 @@ GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d, const mmDate& date
     for (const int64& trx_id : trx_id_a) {
         // a payment may have been deleted in its account
         const TrxData* trx_n = TrxModel::instance().get_idN_data_n(trx_id);
-        if (trx_n && trx_n->m_date() <= date)
+        if (trx_n)
             trx_a.push_back(*trx_n);
     }
-    return linked(trx_a);
+    return trx_a;
+}
+
+static TrxModel::DataA trx_until(const TrxModel::DataA& trx_a, const mmDate& date)
+{
+    TrxModel::DataA until_a;
+    for (const TrxData& trx_d : trx_a) {
+        if (trx_d.m_date() <= date)
+            until_a.push_back(trx_d);
+    }
+    return until_a;
+}
+
+GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d, const mmDate& date)
+{
+    return linked(trx_until(linked_trx(asset_d), date));
 }
 
 double GoldPiece::received_value(const Bill& b) const
@@ -766,12 +793,30 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     const mmDate today = mmDate::today();
     Figures f;
     f.bill   = bill();
-    f.linked = linked(asset_d);
+    const TrxModel::DataA trx_a = linked_trx(asset_d);
+    f.linked = linked(trx_a);
     f.cost   = cost(asset_d, f.bill, f.linked);
-    f.base   = m_is_gift ? received_value(f.bill) : f.cost;
-    // the same as in apply_value(), which has only the payments until today
-    if (m_pay_later)
-        f.due = due(f.bill, linked(asset_d, today), today);
+    f.full_cost = m_is_gift ? received_value(f.bill) : f.cost;
+    if (!m_is_gift) {
+        // the same as in apply_value(), which has only the payments until today
+        const Linked now = linked(trx_until(trx_a, today));
+        const double for_bill = now.paid + melted(today) + m_old_gold;
+        f.paid = for_bill + now.digital;
+        f.due  = due(f.bill, now, today);
+        // An earlier piece may have a bill and no payments: then it is not known
+        // what was paid. Less than 1 is only a different rounding.
+        double unpaid = 0.0;
+        if (m_pay_later || for_bill >= s_cent) {
+            unpaid = left(f.bill, now, today);
+            if (unpaid < (m_pay_later ? s_cent : 1.0))
+                unpaid = 0.0;
+        }
+        f.left = m_is_returned ? 0.0 : unpaid;
+        f.return_base = std::max(f.cost - unpaid, 0.0);
+    }
+    else
+        f.return_base = f.full_cost;
+    f.base = m_is_returned ? f.return_base : f.full_cost;
     f.melted_left = melted_left(today);
     if (m_to_give)
         f.value = f.cost;
@@ -784,7 +829,8 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     else
         // what is still to be paid does not change the value of the piece
         f.value = AssetModel::instance().get_data_value(asset_d).second + f.due;
-    f.has_gain = f.base > 0 && !is_given();
+    // a piece that was returned before anything was paid has cost nothing
+    f.has_gain = f.full_cost > 0 && !is_given();
     f.gain = f.has_gain ? f.value - f.base : 0.0;
     return f;
 }
@@ -851,7 +897,9 @@ double GoldPiece::left(const Bill& b, const Linked& l, const mmDate& date) const
 
 double GoldPiece::due(const Bill& b, const Linked& l, const mmDate& date) const
 {
-    const double amount = m_pay_later ? left(b, l, date) : 0.0;
+    if (!m_pay_later || (m_is_returned && date.isoDate() >= m_out_date))
+        return 0.0;
+    const double amount = left(b, l, date);
     return (amount >= s_cent) ? amount : 0.0;
 }
 

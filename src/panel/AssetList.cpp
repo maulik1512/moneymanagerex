@@ -225,7 +225,7 @@ void AssetList::onDeleteAsset(wxCommandEvent& /*event*/)
     if (!used_by.empty())
         return mmErrorDialogs::MessageWarning(this,
             wxString::Format(
-                _t("The value of this melted item was used for %s. Remove that payment first."),
+                _t("The value of this melted or returned item was used for %s. Remove that payment first."),
                 used_by
             ),
             _t("Jewellery & Gold")
