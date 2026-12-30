@@ -83,6 +83,12 @@ struct GoldRate
 struct DigitalGold
 {
     enum KIND { KIND_BUY = 0, KIND_HELD, KIND_SELL, KIND_MINT };
+    // what a change of an entry would do to the other entries
+    enum CHANGE {
+        CHANGE_OK = 0,
+        CHANGE_SHORT,       // more gold would go out than there is on that day
+        CHANGE_MINT_COST    // jewellery made of this gold would have another cost
+    };
 
     struct Entry
     {
@@ -120,6 +126,10 @@ struct DigitalGold
     // Add grams (positive) or take them out (negative) with a transaction that
     // was filled by the caller. The transaction is saved.
     bool add_entry(TrxData& trx_d, double grams) const;
+    // Save an entry that exists, after the caller has changed its transaction.
+    bool update_entry(TrxData& trx_d, double grams) const;
+    // Look at such a change before it is saved.
+    auto check_change(const TrxData& trx_d, double grams) const -> CHANGE;
     // calculate the grams, the cost and the price again from the entries
     static bool update(int64 stock_id);
 };
@@ -220,6 +230,11 @@ struct GoldPiece
     std::vector<Melt> m_melt_a;      // paid with exchanged or returned pieces
     // The rest of the bill was paid, but not from an account; since the first day.
     bool     m_is_paid_outside = false;
+    // A small part of the bill that the shop did not ask for: the bill is 156882,
+    // and 156880 was paid. It moves no money, but nothing is left to pay for it. It
+    // is negative if a little more than the bill was paid. The date is only shown.
+    double   m_round_off    = 0.0;
+    wxString m_round_off_date;
 
     // If a shop has it, and owes its value until it is used for other pieces:
     // it was exchanged, or it was returned and the shop keeps the refund.
@@ -300,7 +315,7 @@ struct GoldPiece
     double stone_value() const { return stone_value(bill()); }
     double stone_value(const Bill& b) const { return b.stones * stone_resale() / 100.0; }
     // The cost, also after it was sold: the total of the bill, or else what was
-    // paid. A piece made of digital gold costs what those grams did cost, and
+    // paid. The round off is taken off, because it was never spent. A piece made of digital gold costs what those grams did cost, and
     // the charges. A gift has no cost.
     double cost(const AssetData& asset_d) const;
     double cost(const AssetData& asset_d, const Bill& b) const;
@@ -338,7 +353,8 @@ struct GoldPiece
 
     // paid with exchanged or returned pieces, until a date
     double melted(const mmDate& date = mmDate::max()) const;
-    // The part of the bill that has no payment; negative if too much was paid.
+    // The part of the bill that has no payment and is not rounded off; negative if
+    // too much was paid.
     double left(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
     // What is still to be paid, without what was paid outside of the accounts. It
     // is 0 if less than 1 is left, which is only a different rounding.

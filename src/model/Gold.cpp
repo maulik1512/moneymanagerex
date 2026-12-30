@@ -24,6 +24,7 @@
 #include "CurrencyHistoryModel.h"
 #include "CurrencyModel.h"
 #include "InfoModel.h"
+#include "PrefModel.h"
 #include "StockHistoryModel.h"
 #include "TrxLinkModel.h"
 #include "TrxModel.h"
@@ -353,6 +354,83 @@ bool DigitalGold::add_entry(TrxData& trx_d, double grams) const
         update(stock_id);
 }
 
+bool DigitalGold::update_entry(TrxData& trx_d, double grams) const
+{
+    const StockData* gold_n = stock_n();
+    const TrxData* old_n = TrxModel::instance().get_idN_data_n(trx_d.m_id);
+    const TrxShareData* share_n = TrxShareModel::instance().get_trxId_data_n(trx_d.m_id);
+    if (!gold_n || !old_n || !share_n || std::abs(grams) < s_gram)
+        return false;
+    const int64 stock_id = gold_n->m_id;
+    const bool is_changed = old_n->m_amount != trx_d.m_amount || share_n->m_number != grams;
+
+    trx_d.m_to_account_id_n = trx_d.m_account_id;
+    if (!TrxModel::instance().save_trx_n(trx_d))
+        return false;
+    if (is_changed) {
+        TrxShareModel::instance().update_trxID(
+            trx_d.m_id, grams, trx_d.m_amount / std::abs(grams), 0.0, "", {}
+        );
+        share_n = TrxShareModel::instance().get_trxId_data_n(trx_d.m_id);
+        if (!share_n || share_n->m_number != grams)
+            return false;
+    }
+    return update(stock_id);
+}
+
+// Go through the entries as StockModel::update_data_position() does. Return the
+// cost of the grams of each entry that was made into jewellery.
+static std::map<int64, double> mint_costs(
+    std::vector<DigitalGold::Entry> entry_a, bool& is_short
+) {
+    const bool use_time = PrefModel::instance().getUseTransDateTime();
+    std::sort(entry_a.begin(), entry_a.end(), [use_time](
+        const DigitalGold::Entry& x, const DigitalGold::Entry& y
+    ) {
+        return use_time
+            ? TrxData::SorterByDateTimeId()(x.trx_d, y.trx_d)
+            : TrxData::SorterByDateId()(x.trx_d, y.trx_d);
+    });
+    std::map<int64, double> cost_m;
+    double held = 0.0, cost = 0.0, average = 0.0;
+    is_short = false;
+    for (const DigitalGold::Entry& entry : entry_a) {
+        held += entry.grams;
+        is_short = is_short || held < -s_gram;
+        held = std::max(held, 0.0);
+        cost += entry.grams * (entry.grams > 0 ? entry.price : average);
+        cost = std::max(cost, 0.0);
+        if (entry.kind == DigitalGold::KIND_MINT)
+            cost_m[entry.trx_d.m_id] = -entry.grams * average;
+        if (held > 0)
+            average = cost / held;
+    }
+    return cost_m;
+}
+
+DigitalGold::CHANGE DigitalGold::check_change(const TrxData& trx_d, double grams) const
+{
+    std::vector<Entry> entry_a = entries();
+    bool was_short = false, is_short = false;
+    const std::map<int64, double> old_m = mint_costs(entry_a, was_short);
+    for (Entry& entry : entry_a) {
+        if (entry.trx_d.m_id != trx_d.m_id)
+            continue;
+        entry.trx_d = trx_d;
+        entry.grams = grams;
+        entry.price = trx_d.m_amount / std::abs(grams);
+    }
+    const std::map<int64, double> new_m = mint_costs(entry_a, is_short);
+    if (is_short && !was_short)
+        return CHANGE_SHORT;
+    for (const auto& mint : old_m) {
+        const auto it = new_m.find(mint.first);
+        if (it == new_m.end() || std::abs(it->second - mint.second) >= s_cent)
+            return CHANGE_MINT_COST;
+    }
+    return CHANGE_OK;
+}
+
 bool DigitalGold::update(int64 stock_id)
 {
     StockData* stock_n = StockModel::instance().unsafe_get_idN_data_n(stock_id);
@@ -446,6 +524,8 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     if (j_doc.HasMember("RETURNED") && j_doc["RETURNED"].IsBool())
         piece.m_is_returned = j_doc["RETURNED"].GetBool() && piece.is_out();
 
+    read_number("ROUND_OFF",      piece.m_round_off);
+    read_text(  "ROUND_OFF_DATE", piece.m_round_off_date);
     read_number("MELT_VALUE",   piece.m_melt_value);
     read_text(  "MELT_SHOP",    piece.m_melt_shop);
     read_text(  "GIFT_FROM",      piece.m_gift_from);
@@ -583,6 +663,10 @@ bool GoldPiece::save() const
     json_writer.Int64(m_mint_trx_id.GetValue());
     json_writer.Key("PAID_OUTSIDE");
     json_writer.Bool(m_is_paid_outside);
+    if (std::abs(m_round_off) >= s_cent) {
+        write_number("ROUND_OFF", m_round_off);
+        write_text("ROUND_OFF_DATE", m_round_off_date);
+    }
     if (!m_melt_a.empty()) {
         json_writer.Key("MELTED");
         json_writer.StartArray();
@@ -905,7 +989,7 @@ double GoldPiece::melted(const mmDate& date) const
 double GoldPiece::left(const Bill& b, const Linked& l, const mmDate& date) const
 {
     return (m_is_gift || !b.is_known)
-        ? 0.0 : b.total - l.paid - melted(date) - m_old_gold;
+        ? 0.0 : b.total - l.paid - melted(date) - m_old_gold - m_round_off;
 }
 
 double GoldPiece::unpaid(
@@ -1000,7 +1084,7 @@ double GoldPiece::cost(const AssetData& asset_d, const Bill& b) const
     if (m_is_gift)
         return 0.0;
     if (b.is_known && !m_is_minted)
-        return b.total;
+        return b.total - m_round_off;
     return cost(asset_d, b, linked(asset_d));
 }
 
@@ -1010,7 +1094,7 @@ double GoldPiece::cost(const AssetData& asset_d, const Bill& b, const Linked& l)
         return 0.0;
     if (!b.is_known)
         return paid(asset_d, l) + m_old_gold;
-    return m_is_minted ? l.digital + b.total : b.total;
+    return (m_is_minted ? l.digital : 0.0) + b.total - m_round_off;
 }
 
 double GoldPiece::paid(const AssetData& asset_d, const Linked& l) const

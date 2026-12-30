@@ -52,6 +52,8 @@ static const wxString s_savepoint = "GOLD";
 static const double s_cent = 0.005;
 static const double s_gram = 0.00005;
 static const int s_gram_precision = 4;
+// a round off of this much is not usual
+static const double s_large_round_off = 100.0;
 
 // -- helpers
 
@@ -832,11 +834,15 @@ static bool check_grams(
 
 // -- DigitalGoldEntryDialog
 
-// Buy or sell digital gold.
+// Buy or sell digital gold, or edit such an entry. The gold that the user had
+// at first can be edited too; no account has paid for it.
 class DigitalGoldEntryDialog : public wxDialog
 {
 private:
     const bool m_is_sell;
+    const int64 m_account_id;
+    // the entry that is edited; its transaction has no id if this is a new entry
+    const DigitalGold::Entry m_entry;
     wxArrayInt64 m_gold_id_a;
     wxArrayInt64 m_from_id_a;
 
@@ -849,41 +855,90 @@ private:
 
 public:
     DigitalGoldEntryDialog(wxWindow* parent_win, int64 account_id, bool is_sell);
+    DigitalGoldEntryDialog(
+        wxWindow* parent_win, int64 account_id, const DigitalGold::Entry& entry
+    );
 
 private:
+    bool isEdit() const { return m_entry.trx_d.m_id > 0; }
+    bool isHeld() const { return isEdit() && m_entry.kind == DigitalGold::KIND_HELD; }
+
+    void createControls();
     void onOk(wxCommandEvent& event);
+    void saveEdit(double amount, double grams, int64 from_id);
 };
 
 DigitalGoldEntryDialog::DigitalGoldEntryDialog(
     wxWindow* parent_win, int64 account_id, bool is_sell
 ) :
-    m_is_sell(is_sell)
+    m_is_sell(is_sell),
+    m_account_id(account_id),
+    m_entry()
 {
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
     wxDialog::Create(parent_win, wxID_ANY,
         m_is_sell ? _t("Sell Digital Gold") : _t("Buy Digital Gold")
     );
+    createControls();
+}
+
+DigitalGoldEntryDialog::DigitalGoldEntryDialog(
+    wxWindow* parent_win, int64 account_id, const DigitalGold::Entry& entry
+) :
+    m_is_sell(entry.grams < 0),
+    m_account_id(account_id),
+    m_entry(entry)
+{
+    SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
+    wxDialog::Create(parent_win, wxID_ANY, _t("Edit Digital Gold Entry"));
+    createControls();
+}
+
+void DigitalGoldEntryDialog::createControls()
+{
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
     const Box box = add_box(this, add_box_row(this),
+        isHeld() ? _t("Gold You Already Had") :
         m_is_sell ? _t("Sale Details") : _t("Purchase Details")
     );
     wxWindow* panel = box.panel;
     wxFlexGridSizer* grid = box.grid;
 
-    add_label(panel, grid, _t("Digital Gold"));
-    w_gold_choice = add_digital(panel, grid, m_gold_id_a, account_id);
+    if (isEdit())
+        add_fixed(panel, grid, _t("Digital Gold"),
+            AccountModel::instance().get_id_name(m_account_id)
+        );
+    else {
+        add_label(panel, grid, _t("Digital Gold"));
+        w_gold_choice = add_digital(panel, grid, m_gold_id_a, m_account_id);
+    }
     w_date_picker = add_date(panel, grid, _t("Date"));
+    if (isEdit()) {
+        mmDate date = m_entry.trx_d.m_date();
+        w_date_picker->setValue(date.dateTime());
+    }
     add_label(panel, grid, m_is_sell ? _t("Amount Received") : _t("Amount Paid"), true);
-    w_amount_text = add_amount(panel, grid, currency_n, 0.0);
-    mmToolTip(w_amount_text, m_is_sell
+    w_amount_text = add_amount(panel, grid, currency_n, m_entry.trx_d.m_amount);
+    mmToolTip(w_amount_text, isHeld()
+        ? _t("The total paid, with GST. It is not taken from any account.")
+        : m_is_sell
         ? _t("What came to your account")
         : _t("The total, with GST")
     );
     add_label(panel, grid, _t("Grams"), true);
-    w_grams_text = add_grams(panel, grid, 0.0);
-    add_label(panel, grid, m_is_sell ? _t("Received In") : _t("Pay From"));
-    w_from_choice = add_from(panel, grid, m_from_id_a, -1, -1, currency_n->m_id);
-    w_notes_text = add_notes(box);
+    w_grams_text = add_grams(panel, grid, std::abs(m_entry.grams));
+    if (!isHeld()) {
+        const int64 from_id = isEdit() ? m_entry.trx_d.m_account_id : int64(-1);
+        add_label(panel, grid, m_is_sell ? _t("Received In") : _t("Pay From"));
+        w_from_choice = add_from(panel, grid, m_from_id_a, from_id, -1, currency_n->m_id);
+        // the account of the entry is a choice, also if it is closed now
+        if (from_id > 0 && w_from_choice->GetSelection() == wxNOT_FOUND) {
+            m_from_id_a.push_back(from_id);
+            w_from_choice->Append(AccountModel::instance().get_id_name(from_id));
+            w_from_choice->SetSelection(static_cast<int>(w_from_choice->GetCount()) - 1);
+        }
+    }
+    w_notes_text = add_notes(box, m_entry.trx_d.m_notes);
 
     add_buttons(this, GetSizer());
     Bind(wxEVT_BUTTON, &DigitalGoldEntryDialog::onOk, this, wxID_OK);
@@ -894,7 +949,7 @@ DigitalGoldEntryDialog::DigitalGoldEntryDialog(
 void DigitalGoldEntryDialog::onOk(wxCommandEvent& WXUNUSED(event))
 {
     DigitalGold gold;
-    gold.m_account_id = chosen_id(w_gold_choice, m_gold_id_a);
+    gold.m_account_id = isEdit() ? m_account_id : chosen_id(w_gold_choice, m_gold_id_a);
     if (!gold.account_n())
         return warn(this, _t("Choose the digital gold."));
     const AccountData account_d = *gold.account_n();
@@ -908,9 +963,12 @@ void DigitalGoldEntryDialog::onOk(wxCommandEvent& WXUNUSED(event))
         return warn(this, _t("Enter the amount."));
     if (grams < s_gram)
         return warn(this, _t("Enter the grams."));
-    const int64 from_id = chosen_id(w_from_choice, m_from_id_a);
+    // what was held at first stays inside the account
+    const int64 from_id = isHeld() ? m_account_id : chosen_id(w_from_choice, m_from_id_a);
     if (from_id <= 0)
         return warn(this, _t("Choose the account."));
+    if (isEdit())
+        return saveEdit(amount, grams, from_id);
     if (!is_date_allowed(this, account_d, date))
         return;
     if (m_is_sell) {
@@ -932,6 +990,98 @@ void DigitalGoldEntryDialog::onOk(wxCommandEvent& WXUNUSED(event))
     trx_d.m_category_id_n = GoldPlan::digital_category();
     const bool ok = trx_d.m_payee_id_n > 0 && trx_d.m_category_id_n > 0 &&
         gold.add_entry(trx_d, m_is_sell ? -grams : grams);
+    if (!end_save(ok))
+        return save_failed(this);
+    EndModal(wxID_OK);
+}
+
+// The same transaction is saved again, so its account has the new amount.
+void DigitalGoldEntryDialog::saveEdit(double amount, double grams, int64 from_id)
+{
+    DigitalGold gold;
+    gold.m_account_id = m_account_id;
+    AccountData account_d = *gold.account_n();
+    const TrxData old_d = m_entry.trx_d;
+    const mmDate old_date = old_d.m_date();
+    const mmDate date = mmDate(w_date_picker->GetValue());
+    const bool is_date_new = (date != old_date);
+
+    auto is_unlocked = [this](int64 account_id, const mmDate& a_date) {
+        const AccountData* account_n = AccountModel::instance().get_idN_data_n(account_id);
+        if (!account_n || !account_n->is_locked_for(a_date))
+            return true;
+        warn(this, wxString::Format(
+            _t("The account \"%s\" is locked for this date."), account_n->m_name
+        ));
+        return false;
+    };
+    if (!is_unlocked(m_account_id, old_date) || !is_unlocked(old_d.m_account_id, old_date))
+        return;
+    if (isHeld()) {
+        // the account can begin earlier, see below
+        if (!is_unlocked(m_account_id, date))
+            return;
+    }
+    else {
+        const AccountData from_d = *AccountModel::instance().get_idN_data_n(from_id);
+        if (is_date_new && !is_date_allowed(this, account_d, date))
+            return;
+        if ((is_date_new || from_id != old_d.m_account_id) &&
+            !is_date_allowed(this, from_d, date)
+        )
+            return;
+    }
+
+    // the fields show rounded values: what was not changed is kept as it is
+    const double old_grams = std::abs(m_entry.grams);
+    if (std::abs(amount - old_d.m_amount) < s_cent)
+        amount = old_d.m_amount;
+    if (std::abs(grams - old_grams) < s_gram)
+        grams = old_grams;
+    const double new_grams = m_is_sell ? -grams : grams;
+
+    TrxData trx_d = old_d;
+    if (is_date_new)
+        trx_d.m_datetime = mmDateTime(date, old_d.m_isoTime());
+    trx_d.m_account_id = from_id;
+    trx_d.m_amount     = amount;
+    trx_d.m_to_amount  = amount;
+    trx_d.m_notes      = clean(w_notes_text);
+
+    if (is_date_new || amount != old_d.m_amount || grams != old_grams) {
+        switch (gold.check_change(trx_d, new_grams)) {
+        case DigitalGold::CHANGE_SHORT:
+            return warn(this, _t("With this change, more gold would be sold or used than you had on that day. Check the date and the grams."));
+        case DigitalGold::CHANGE_MINT_COST:
+            return warn(this, _t("Jewellery was made of this gold later, and this change would change its cost. Delete that item in Jewellery first. You can still change the account and the notes."));
+        default:
+            break;
+        }
+    }
+    if (!isHeld()) {
+        // only what an account loses with this change
+        std::map<int64, double> flow_m;
+        flow_m[old_d.m_account_id] -= old_d.account_flow(old_d.m_account_id);
+        flow_m[from_id] += trx_d.account_flow(from_id);
+        for (const auto& flow : flow_m) {
+            if (flow.second <= -s_cent && !is_limit_kept(flow.first, -flow.second))
+                return;
+        }
+    }
+
+    begin_save();
+    bool ok = gold.update_entry(trx_d, new_grams);
+    if (ok && isHeld()) {
+        // its money came from outside, on the first day of the account
+        account_d.m_open_balance += amount - old_d.m_amount;
+        if (account_d.m_open_date == old_date)
+            account_d.m_open_date = date;
+        for (const DigitalGold::Entry& entry : gold.entries()) {
+            if (entry.trx_d.m_date() < account_d.m_open_date)
+                account_d.m_open_date = entry.trx_d.m_date();
+        }
+        ok = AccountModel::instance().save_data_n(account_d) != nullptr;
+    }
     if (!end_save(ok))
         return save_failed(this);
     EndModal(wxID_OK);
@@ -1206,13 +1356,14 @@ void GoldPlanGainDialog::save(const mmDate& date, double gain)
 // -- GoldPaymentDialog
 
 // A payment for a piece of jewellery. It is an entry in an account or in a gold
-// plan, or an amount that a shop owes for an exchanged or returned piece.
+// plan, or an amount that a shop owes for an exchanged or returned piece. A round
+// off is in the list too, but nobody pays it; there is only one for a bill.
 struct GoldPayment
 {
-    enum KIND { ACCOUNT = 0, PLAN, MELTED, KIND_SIZE };
+    enum KIND { ACCOUNT = 0, PLAN, MELTED, ROUND_OFF, KIND_SIZE };
 
     KIND   kind      = ACCOUNT;
-    int64  source_id = -1;      // account; or asset, for MELTED
+    int64  source_id = -1;      // account; or asset, for MELTED; 0 for ROUND_OFF
     mmDate date      = mmDate::today();
     double amount    = 0.0;     // in the base currency
     int64  trx_id    = -1;      // the entry, if it was saved already
@@ -1220,6 +1371,8 @@ struct GoldPayment
     bool   is_date_auto = false;    // the date is the date of the piece
     bool   is_foreign   = false;    // the account has another currency
 
+    // money leaves an account or a plan
+    bool has_entry() const { return kind == ACCOUNT || kind == PLAN; }
     bool is_from(KIND a_kind, int64 a_source_id) const {
         return kind == a_kind && source_id == a_source_id;
     }
@@ -1232,6 +1385,8 @@ struct GoldPayment
 
 wxString GoldPayment::source_name() const
 {
+    if (kind == ROUND_OFF)
+        return _t("Round Off");
     if (kind != MELTED)
         return AccountModel::instance().get_id_name(source_id);
     const AssetData* asset_n = AssetModel::instance().get_idN_data_n(source_id);
@@ -1301,10 +1456,11 @@ GoldPaymentDialog::GoldPaymentDialog(
     add_label(panel, grid, _t("Paid With"));
     w_kind_choice = new wxChoice(panel, wxID_ANY);
     const wxString kind_name_a[] = {
-        _t("Account"), _t("Gold Savings Plan"), _t("Exchanged or Returned Jewellery")
+        _t("Account"), _t("Gold Savings Plan"), _t("Exchanged or Returned Jewellery"),
+        _t("Round Off")
     };
     for (GoldPayment::KIND a_kind : {
-        GoldPayment::ACCOUNT, GoldPayment::PLAN, GoldPayment::MELTED
+        GoldPayment::ACCOUNT, GoldPayment::PLAN, GoldPayment::MELTED, GoldPayment::ROUND_OFF
     }) {
         if (m_source_aa[a_kind].empty())
             continue;
@@ -1383,6 +1539,15 @@ void GoldPaymentDialog::updateKind()
         (kind() != GoldPayment::ACCOUNT || source_a.size() == 1)
     )
         w_source_choice->SetSelection(0);
+    // there is nothing to choose for a round off
+    const bool is_round_off = (kind() == GoldPayment::ROUND_OFF);
+    w_source_choice->Enable(!is_round_off);
+    if (is_round_off)
+        mmToolTip(w_amount_text,
+            _t("The small part of the bill that the shop did not ask for. No account changes. If you paid a little more than the bill, enter it with a minus.")
+        );
+    else
+        w_amount_text->UnsetToolTip();
     updateAmount();
 }
 
@@ -1390,16 +1555,20 @@ void GoldPaymentDialog::updateKind()
 void GoldPaymentDialog::updateAmount()
 {
     const GoldSource* a_source_n = source_n();
-    const bool has_limit = a_source_n && kind() != GoldPayment::ACCOUNT;
+    const bool is_round_off = (kind() == GoldPayment::ROUND_OFF);
+    const bool has_limit = a_source_n && kind() != GoldPayment::ACCOUNT && !is_round_off;
     show_result(w_available_label, has_limit, has_limit ? a_source_n->available : 0.0);
     if (!m_is_typed) {
         double amount = m_is_bill_known ? std::max(m_left, 0.0) : 0.0;
         if (has_limit)
             amount = m_is_bill_known
                 ? std::min(amount, a_source_n->available) : a_source_n->available;
+        // it can be negative; a large amount is not a round off
+        if (is_round_off)
+            amount = (m_is_bill_known && std::abs(m_left) < s_large_round_off) ? m_left : 0.0;
         amount = std::round(amount * 100.0) / 100.0;
         // this does not send an event
-        w_amount_text->ChangeValue(amount >= s_cent
+        w_amount_text->ChangeValue(std::abs(amount) >= s_cent
             ? CurrencyModel::instance().toString(amount, CurrencyModel::instance().get_base_data_n())
             : wxString("")
         );
@@ -1417,16 +1586,23 @@ void GoldPaymentDialog::onOk(wxCommandEvent& WXUNUSED(event))
     const GoldSource* a_source_n = source_n();
     if (!a_source_n)
         return warn(this, _t("Choose the account."));
+    const bool is_round_off = (kind() == GoldPayment::ROUND_OFF);
     double amount = 0.0;
-    if (!w_amount_text->checkValue(amount))
+    if (!w_amount_text->checkValue(amount, !is_round_off))
         return;
-    if (amount < s_cent)
+    if (std::abs(amount) < s_cent)
         return warn(this, _t("Enter the amount."));
     const mmDate date = mmDate(w_date_picker->GetValue());
     if (date > mmDate::today() && date != m_payment.date)
         return warn(this, _t("The date is in the future."));
 
-    if (kind() == GoldPayment::MELTED) {
+    if (is_round_off) {
+        if (std::abs(amount) >= s_large_round_off && !confirm(this,
+            _t("This is a large round off. No account pays it, and it changes the cost of the item.")
+        ))
+            return;
+    }
+    else if (kind() == GoldPayment::MELTED) {
         const GoldPiece source = GoldPiece::find(a_source_n->id);
         if (date.isoDate() < source.m_out_date)
             return warn(this, wxString::Format(
@@ -1443,8 +1619,8 @@ void GoldPaymentDialog::onOk(wxCommandEvent& WXUNUSED(event))
         return warn(this, _t("The plan does not have this much money on this date. If the jeweller gives more than the balance, first add it with Add Gain or Loss."));
 
     // such a payment has no entry, so an entry cannot become one
-    const bool is_kept = (kind() != GoldPayment::MELTED);
     m_payment.kind      = kind();
+    const bool is_kept = m_payment.has_entry();
     m_payment.source_id = a_source_n->id;
     m_payment.date      = date;
     m_payment.amount    = amount;
@@ -1673,6 +1849,15 @@ void GoldPieceDialog::loadPayments()
         payment.source_id = melt.m_asset_id;
         payment.date      = mmDate(melt.m_date);
         payment.amount    = melt.m_amount;
+        m_old_payment_a.push_back(payment);
+    }
+    if (std::abs(m_piece.m_round_off) >= s_cent) {
+        GoldPayment payment;
+        payment.kind      = GoldPayment::ROUND_OFF;
+        payment.source_id = 0;
+        payment.date      = m_piece.m_round_off_date.empty()
+            ? m_asset_d.m_start_date : mmDate(m_piece.m_round_off_date);
+        payment.amount    = m_piece.m_round_off;
         m_old_payment_a.push_back(payment);
     }
     std::stable_sort(m_old_payment_a.begin(), m_old_payment_a.end(),
@@ -2110,7 +2295,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
     pay_sizer->Add(btn_sizer, wxSizerFlags(g_flagsV).Center());
     w_add_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("&Add…"));
-    mmToolTip(w_add_btn, _t("Add a payment from an account, a gold savings plan, or exchanged or returned jewellery"));
+    mmToolTip(w_add_btn, _t("Add a payment from an account, a gold savings plan, or exchanged or returned jewellery, or add a round off"));
     btn_sizer->Add(w_add_btn, g_flagsH);
     w_change_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("C&hange…"));
     mmToolTip(w_change_btn, _t("Change the selected payment"));
@@ -2131,7 +2316,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     }
     w_total_label = add_result(panel, grid, _t("Bill Total"), true);
     w_paid_label  = add_result(panel, grid, _t("Paid"));
-    mmToolTip(w_paid_label, _t("The payments, the old jewellery, and what is marked as paid"));
+    mmToolTip(w_paid_label, _t("The payments, the round off, the old jewellery, and what is marked as paid"));
     w_left_label  = add_result(panel, grid, _t("Left to Pay"), true);
     mmToolTip(w_left_label, _t("It is taken off your total financial worth until you add the payment here."));
     w_outside_check = new wxCheckBox(w_pay_panel, wxID_ANY,
@@ -2200,7 +2385,13 @@ GoldPiece GoldPieceDialog::typedPiece() const
         piece.m_give_trx_a.clear();
     }
     piece.m_melt_a.clear();
+    piece.m_round_off      = 0.0;
+    piece.m_round_off_date = "";
     for (const GoldPayment& payment : m_payment_a) {
+        if (payment.kind == GoldPayment::ROUND_OFF && !piece.m_is_gift) {
+            piece.m_round_off      = payment.amount;
+            piece.m_round_off_date = payment.date.isoDate();
+        }
         if (payment.kind == GoldPayment::MELTED)
             piece.m_melt_a.push_back({
                 payment.source_id, payment.amount, payment.date.isoDate()
@@ -2213,7 +2404,8 @@ double GoldPieceDialog::left(const GoldPiece& piece, const GoldPiece::Bill& b) c
 {
     GoldPiece::Linked l;
     for (const GoldPayment& payment : m_payment_a) {
-        if (payment.kind != GoldPayment::MELTED)
+        // the others are in the piece
+        if (payment.has_entry())
             l.paid += payment.amount;
     }
     return piece.left(b, l);
@@ -2347,6 +2539,13 @@ std::vector<GoldSourceA> GoldPieceDialog::sources(int without) const
         if (most >= s_cent)
             source_aa[GoldPayment::MELTED].push_back({ asset_d.m_id, asset_d.m_name, most });
     }
+    // once for a bill
+    const bool is_now = without >= 0 && m_payment_a[without].kind == GoldPayment::ROUND_OFF;
+    const bool has_round_off = std::any_of(m_payment_a.begin(), m_payment_a.end(),
+        [](const GoldPayment& payment) { return payment.kind == GoldPayment::ROUND_OFF; }
+    );
+    if (is_now || (!has_round_off && typedPiece().bill().is_known))
+        source_aa[GoldPayment::ROUND_OFF].push_back({ int64(0), _t("Round Off"), 0.0 });
     return source_aa;
 }
 
@@ -2502,7 +2701,7 @@ bool GoldPieceDialog::checkPayments(const mmDate& date)
         const bool is_kept = std::any_of(m_payment_a.begin(), m_payment_a.end(),
             [&old](const GoldPayment& payment) { return payment.is_same(old); }
         );
-        if (is_kept || old.kind == GoldPayment::MELTED)
+        if (is_kept || !old.has_entry())
             continue;
         const AccountData account_d = *AccountModel::instance().get_idN_data_n(old.source_id);
         if (account_d.is_locked_for(old.date)) {
@@ -2527,7 +2726,7 @@ bool GoldPieceDialog::checkPayments(const mmDate& date)
         is_early = is_early || (payment.date < date && (!is_kept || is_date_changed));
         if (is_kept)
             continue;
-        if (payment.amount < s_cent) {
+        if (payment.kind != GoldPayment::ROUND_OFF && payment.amount < s_cent) {
             warn(this, wxString::Format(
                 _t("Enter the amount paid from \"%s\"."), payment.source_name()
             ));
@@ -2537,6 +2736,8 @@ bool GoldPieceDialog::checkPayments(const mmDate& date)
             warn(this, _t("The date of a payment is in the future."));
             return false;
         }
+        if (payment.kind == GoldPayment::ROUND_OFF)
+            continue;
         if (payment.kind == GoldPayment::MELTED) {
             if (payment.date.isoDate() < GoldPiece::find(payment.source_id).m_out_date) {
                 warn(this, wxString::Format(
@@ -2656,6 +2857,8 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
         return warn(this, _t("The date is after the item was sold, exchanged, given or returned."));
 
     const GoldPiece::Bill b = piece.bill();
+    if (!b.is_known && std::abs(piece.m_round_off) >= s_cent)
+        return warn(this, _t("There is a round off, but the bill has no total. Enter the total, or remove the round off."));
     if (!piece.m_is_gift && b.is_known && left(piece, b) <= -1.0 + s_cent)
         return warn(this, wxString::Format(
             _t("The payments (%s) are more than the bill (%s)."),
@@ -2733,7 +2936,7 @@ bool GoldPieceDialog::save(GoldPiece& piece, int64 gold_id, double grams)
             m_asset_d.m_value = 0.0;
     }
     else
-        m_asset_d.m_value = piece.m_total;
+        m_asset_d.m_value = (piece.m_total > 0) ? piece.m_total - piece.m_round_off : 0.0;
     ok = ok && AssetModel::instance().save_data_n(m_asset_d) && piece.save();
     ok = ok && GoldNames::add(GoldNames::TYPES, piece.m_category) &&
         GoldNames::add(GoldNames::SHOPS, piece.m_shop);
@@ -2819,7 +3022,7 @@ bool GoldPieceDialog::savePayments(GoldPiece& piece)
     const wxString payee = piece.m_shop.empty() ? _t("Jeweller") : piece.m_shop;
     const wxString old_payee = m_piece.m_shop.empty() ? _t("Jeweller") : m_piece.m_shop;
     for (const GoldPayment& payment : m_payment_a) {
-        if (!ok || payment.kind == GoldPayment::MELTED)
+        if (!ok || !payment.has_entry())
             continue;
         const GoldPayment* old = old_n(payment);
         if (!old) {
@@ -3704,7 +3907,7 @@ static bool own_piece_again(wxWindow* win, int64 asset_id)
     else if (piece.m_typed_cost > 0)
         asset_d.m_value = piece.m_typed_cost;
     else if (piece.m_total > 0)
-        asset_d.m_value = piece.m_total;
+        asset_d.m_value = piece.m_total - piece.m_round_off;
     else
         asset_d.m_value = std::max(asset_d.m_value, 0.0);
     ok = ok && AssetModel::instance().save_data_n(asset_d) && piece.save();
@@ -3841,6 +4044,31 @@ static bool edit_piece(wxWindow* win, int64 asset_id)
     return dlg.ShowModal() == wxID_OK || dlg.is_att_opened();
 }
 
+static bool edit_digital_entry(wxWindow* win, int64 trx_id)
+{
+    const TrxLinkData* tl_n = TrxLinkModel::instance().get_trx_data_n(trx_id);
+    const StockData* stock_n = tl_n
+        ? StockModel::instance().get_idN_data_n(tl_n->m_ref_id) : nullptr;
+    if (!stock_n)
+        return false;
+    DigitalGold gold;
+    gold.m_account_id = stock_n->m_account_id_n;
+    for (const DigitalGold::Entry& entry : gold.entries()) {
+        if (entry.trx_d.m_id != trx_id)
+            continue;
+        if (entry.kind != DigitalGold::KIND_MINT)
+            return DigitalGoldEntryDialog(win, gold.m_account_id, entry).ShowModal() == wxID_OK;
+        // the details are with the item that was made
+        for (const AssetData& asset_d : GoldPiece::find_all()) {
+            if (GoldPiece::find(asset_d.m_id).m_mint_trx_id == trx_id)
+                return edit_piece(win, asset_d.m_id);
+        }
+        warn(win, _t("The jewellery that was made of this gold was not found."));
+        return false;
+    }
+    return false;
+}
+
 static bool run_plan(wxWindow* win, GoldAction action, const GoldPlan& plan)
 {
     if (plan.account_n()->is_closed()) {
@@ -3905,6 +4133,8 @@ bool run_gold_action(wxWindow* win, GoldAction action, int64 id)
         return DigitalGoldEntryDialog(win, id, action == GoldAction::DIGITAL_SELL)
             .ShowModal() == wxID_OK;
     }
+    case GoldAction::DIGITAL_EDIT:
+        return edit_digital_entry(win, id);
     case GoldAction::DIGITAL_DELETE:
         return delete_digital_entry(win, id);
     case GoldAction::PIECE_NEW:

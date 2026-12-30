@@ -70,6 +70,7 @@ private:
         double gain     = 0.0;
         bool   is_gain_known = false;   // the cost and the value are known
         double to_mark  = 0.0;  // can be marked as paid
+        int    metal    = Metal::COUNT; // the last is for what has no metal
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
@@ -86,6 +87,9 @@ private:
     enum FILTER { FILTER_ALL = 0, FILTER_IN_STOCK, FILTER_GONE };
     // the jewellery that is shown; it is kept until the application is closed
     static FILTER s_filter;
+    // the same for its metal: 0 is all, and the others are Metal::ID + 1
+    static int s_metal_filter;
+    static bool isFiltered() { return s_filter != FILTER_ALL || s_metal_filter != 0; }
 
     int64 m_page = PAGE_ALL;
     std::vector<Row> m_row_a;
@@ -98,6 +102,7 @@ private:
     GoldList*     w_list     = nullptr;
     wxStaticText* w_title    = nullptr;
     wxButton*     w_rate_btn = nullptr;
+    wxStaticText* w_filter_info = nullptr; // it is there only if a filter is on
     wxPanel*      w_legend   = nullptr; // what the colours of the rows mean
     wxPanel*      w_bottom   = nullptr; // it has the buttons
     wxStaticText* w_info     = nullptr;
@@ -122,7 +127,10 @@ private:
     void addLegend(wxSizer* sizer);
     void fillLegend();
     void colourLegend();
-    void addFilterAndSearch(wxWindow* win, wxSizer* sizer, int height);
+    void addFilters(wxSizer* sizer);
+    void addSearch(wxWindow* win, wxSizer* sizer, int height);
+    // hide the rows that are not wanted, and say so
+    void filterRows();
     void loadAll();
     void loadPlans();
     void loadDigital();
@@ -142,8 +150,10 @@ private:
     auto selected() const -> const Row*;
     auto selectedRows() const -> std::vector<const Row*>;
     auto selectedIds() const -> std::vector<int64>;
-    // the sums of the selected rows
-    auto selectedInfo(const std::vector<const Row*>& row_a) const -> const wxString;
+    // the sums of some rows, after a label
+    auto rowsInfo(
+        const wxString& label, const std::vector<const Row*>& row_a
+    ) const -> const wxString;
     auto getItem(long item, int col_id) const -> wxString;
     bool isEnabled(const Command& command) const;
     // what undoes a sale, a gift, etc. is there only if it can be used

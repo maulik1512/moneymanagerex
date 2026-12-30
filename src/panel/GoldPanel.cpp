@@ -48,6 +48,7 @@
 static const double s_cent = 0.005;
 
 GoldPanel::FILTER GoldPanel::s_filter = GoldPanel::FILTER_ALL;
+int GoldPanel::s_metal_filter = 0;
 
 static wxString money(double value)
 {
@@ -286,6 +287,9 @@ void GoldPanel::createCommands()
             _tu("&Make Coin or Jewellery…")
         });
         if (!is_list) {
+            m_command_a.push_back({ action, GoldAction::DIGITAL_EDIT,
+                _t("&Edit "), _t("Edit the selected entry"), _tu("&Edit Entry…")
+            });
             m_command_a.push_back({ action, GoldAction::DIGITAL_DELETE,
                 _t("&Delete "), _t("Delete the selected entry"), _tu("&Delete Entry…")
             });
@@ -317,13 +321,15 @@ void GoldPanel::createControls()
         w_frame->runGoldAction(GoldAction::RATE, -1);
     });
     if (m_page == PAGE_JEWELLERY) {
-        // the legend is on the right, or on the next line if it is too narrow
+        // The filters are beside the rates, and the legend is on the right. They
+        // go on the next line if it is too narrow.
         wxWrapSizer* rate_sizer = new wxWrapSizer(wxHORIZONTAL,
             wxREMOVE_LEADING_SPACES | wxEXTEND_LAST_ON_EACH_LINE
         );
         wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
         btn_sizer->Add(w_rate_btn, wxSizerFlags().CentreVertical());
         rate_sizer->Add(btn_sizer, wxSizerFlags().CentreVertical().Border(wxRIGHT, gap));
+        addFilters(rate_sizer);
         addLegend(rate_sizer);
         main_sizer->Add(rate_sizer, wxSizerFlags(flags).Expand());
     }
@@ -388,7 +394,7 @@ void GoldPanel::createControls()
         const bool is_action = (m_command_a[i].kind == Command::KIND_ACTION);
         // the button that is not always there is the last one
         if (isItemPage() && is_action && m_command_a[i].action == GoldAction::PIECE_OWNED)
-            addFilterAndSearch(w_bottom, button_sizer, btn_height);
+            addSearch(w_bottom, button_sizer, btn_height);
         const bool is_attachments = (m_command_a[i].kind == Command::KIND_ATTACHMENTS);
         wxButton* btn = is_attachments
             ? new wxBitmapButton(w_bottom, wxID_ANY,
@@ -415,7 +421,11 @@ void GoldPanel::createControls()
             wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END
         );
         w_info->SetMinSize(wxSize(FromDIP(200), w_info->GetCharHeight()));
+        // half a row of space above the line, and a whole row below it
+        const int row_height = w_info->GetCharHeight();
+        bottom_sizer->AddSpacer(row_height / 2);
         bottom_sizer->Add(w_info, wxSizerFlags().Expand().Border(wxALL, FromDIP(3)));
+        bottom_sizer->AddSpacer(row_height);
         return;
     }
 
@@ -468,26 +478,71 @@ void GoldPanel::colourLegend()
     }
 }
 
-void GoldPanel::addFilterAndSearch(wxWindow* win, wxSizer* sizer, int height)
+void GoldPanel::addFilters(wxSizer* sizer)
+{
+    wxBoxSizer* filter_sizer = new wxBoxSizer(wxHORIZONTAL);
+    const wxSizerFlags flags = wxSizerFlags().CentreVertical().Border(wxRIGHT, FromDIP(5));
+    filter_sizer->Add(new wxStaticText(this, wxID_STATIC, _t("Show") + ":"), flags);
+
+    wxChoice* metal_choice = new wxChoice(this, wxID_ANY);
+    metal_choice->Append(_t("All Metals"));
+    for (int i = 0; i < Metal::COUNT; ++i)
+        metal_choice->Append(Metal::name(static_cast<Metal::ID>(i)));
+    metal_choice->Append(_t("Other"));
+    metal_choice->SetSelection(s_metal_filter);
+    mmToolTip(metal_choice,
+        _t("Show only the jewellery of this metal. Other: no purity was entered.")
+    );
+    metal_choice->Bind(wxEVT_CHOICE, [this, metal_choice](wxCommandEvent&) {
+        s_metal_filter = std::max(metal_choice->GetSelection(), 0);
+        refreshList();
+    });
+    filter_sizer->Add(metal_choice, flags);
+
+    wxChoice* choice = new wxChoice(this, wxID_ANY);
+    // in the order of FILTER
+    choice->Append(_t("All Items"));
+    choice->Append(_t("In Stock"));
+    choice->Append(_t("Gone"));
+    choice->SetSelection(s_filter);
+    mmToolTip(choice,
+        _t("Show all jewellery, only what you have, or only what was sold, exchanged or returned.")
+    );
+    choice->Bind(wxEVT_CHOICE, [this, choice](wxCommandEvent&) {
+        s_filter = static_cast<FILTER>(std::max(choice->GetSelection(), 0));
+        refreshList();
+    });
+    filter_sizer->Add(choice, flags);
+    sizer->Add(filter_sizer, wxSizerFlags().CentreVertical().Border(wxRIGHT, FromDIP(5)));
+
+    w_filter_info = new wxStaticText(this, wxID_STATIC, "");
+    w_filter_info->SetFont(GetFont().Bold());
+    w_filter_info->Hide();
+    sizer->Add(w_filter_info, wxSizerFlags().CentreVertical().Border(wxRIGHT, FromDIP(10)));
+}
+
+// The totals at the top are of all jewellery, because they agree with the other
+// pages. The line below the list has the sums of the rows that are shown.
+void GoldPanel::filterRows()
+{
+    if (m_page != PAGE_JEWELLERY)
+        return;
+    const int count = static_cast<int>(m_row_a.size());
+    if (isFiltered())
+        m_row_a.erase(std::remove_if(m_row_a.begin(), m_row_a.end(), [](const Row& row) {
+            return (s_filter != FILTER_ALL && row.is_dim != (s_filter == FILTER_GONE)) ||
+                (s_metal_filter != 0 && row.metal != s_metal_filter - 1);
+        }), m_row_a.end());
+    w_filter_info->SetLabelText(wxString::Format(
+        _t("Filter on: %d of %d entries shown (the totals at the top are of all)"),
+        static_cast<int>(m_row_a.size()), count
+    ));
+    w_filter_info->Show(isFiltered());
+}
+
+void GoldPanel::addSearch(wxWindow* win, wxSizer* sizer, int height)
 {
     const wxSizerFlags flags = wxSizerFlags().CentreVertical().Border(wxRIGHT, 5);
-    if (m_page == PAGE_JEWELLERY) {
-        wxChoice* choice = new wxChoice(win, wxID_ANY);
-        // in the order of FILTER
-        choice->Append(_t("All"));
-        choice->Append(_t("In Stock"));
-        choice->Append(_t("Gone"));
-        choice->SetSelection(s_filter);
-        mmToolTip(choice,
-            _t("Show all jewellery, only what you have, or only what was sold, exchanged or returned. The totals above do not change.")
-        );
-        choice->Bind(wxEVT_CHOICE, [this, choice](wxCommandEvent&) {
-            s_filter = static_cast<FILTER>(std::max(choice->GetSelection(), 0));
-            refreshList();
-        });
-        sizer->Add(choice, flags);
-    }
-
     wxSearchCtrl* search = new wxSearchCtrl(win, wxID_ANY, wxEmptyString,
         wxDefaultPosition, wxSize(FromDIP(150), height), wxTE_NOHIDESEL
     );
@@ -525,11 +580,7 @@ void GoldPanel::refreshList()
     else if (m_page == PAGE_JEWELLERY) loadJewellery();
     else if (m_page == PAGE_GIFTS)     loadGifts();
     else                               loadEntries();
-    if (m_page == PAGE_JEWELLERY && s_filter != FILTER_ALL)
-        // only the rows; the totals are of all
-        m_row_a.erase(std::remove_if(m_row_a.begin(), m_row_a.end(), [](const Row& row) {
-            return row.is_dim != (s_filter == FILTER_GONE);
-        }), m_row_a.end());
+    filterRows();
     sortList();
 
     w_title->SetLabelText(page_name(m_page));
@@ -854,6 +905,7 @@ void GoldPanel::loadJewellery()
             { piece.m_owner }, { piece.m_billing_name }
         };
         row.search_a    = search_texts(asset_d, piece);
+        row.metal       = (piece.purity() > 0) ? static_cast<int>(piece.m_metal) : Metal::COUNT;
         row.is_gift     = piece.m_is_gift;
         row.is_returned = piece.m_is_returned;
         row.is_traded   = piece.m_is_melted;
@@ -1019,8 +1071,9 @@ std::vector<int64> GoldPanel::selectedIds() const
     return id_a;
 }
 
-const wxString GoldPanel::selectedInfo(const std::vector<const Row*>& row_a) const
-{
+const wxString GoldPanel::rowsInfo(
+    const wxString& label, const std::vector<const Row*>& row_a
+) const {
     int qty = 0, no_gain = 0;
     double cost = 0.0, value = 0.0, gain = 0.0;
     for (const Row* row_n : row_a) {
@@ -1034,7 +1087,7 @@ const wxString GoldPanel::selectedInfo(const std::vector<const Row*>& row_a) con
     }
     const int entries = static_cast<int>(row_a.size());
     const wxString separator = "   |   ";
-    wxString text = _t("Selected") + ": " + items_text(qty, entries) +
+    wxString text = label + ": " + items_text(qty, entries) +
         separator + _t("Total Cost") + ": " + money(cost);
     if (m_page != PAGE_JEWELLERY)
         return text;
@@ -1093,6 +1146,7 @@ bool GoldPanel::isEnabled(const Command& command) const
     }
     case GoldAction::PIECE_EDIT:
     case GoldAction::PIECE_DELETE:
+    case GoldAction::DIGITAL_EDIT:
     case GoldAction::DIGITAL_DELETE:
         return row_n != nullptr;
     case GoldAction::DIGITAL_BUY:
@@ -1153,12 +1207,22 @@ void GoldPanel::updateBottomPanel()
     }
     if (isItemPage()) {
         const std::vector<const Row*> row_a = selectedRows();
-        w_info->SetLabelText(
-            !row_a.empty() ? selectedInfo(row_a) :
-            !missing.empty() ? wxString::Format(
-                _t("No rate yet: %s. Until you add it, jewellery of this metal is shown at its cost."), missing
-            ) : wxString("")
-        );
+        wxString text;
+        if (!row_a.empty())
+            text = rowsInfo(_t("Selected"), row_a);
+        else {
+            if (m_page == PAGE_JEWELLERY && isFiltered()) {
+                std::vector<const Row*> shown_a;
+                for (const Row& a_row : m_row_a)
+                    shown_a.push_back(&a_row);
+                text = rowsInfo(_t("Shown"), shown_a);
+            }
+            if (!missing.empty())
+                text += (text.empty() ? "" : "   |   ") + wxString::Format(
+                    _t("No rate yet: %s. Until you add it, jewellery of this metal is shown at its cost."), missing
+                );
+        }
+        w_info->SetLabelText(text);
         // the last button may be there now, or not any more
         this->Layout();
         return;
@@ -1228,7 +1292,10 @@ void GoldPanel::runCommand(const Command& command)
 
     const Row* row_n = selected();
     int64 id = row_n ? row_n->id : int64(-1);
-    if (m_page > 0 && command.action != GoldAction::DIGITAL_DELETE)
+    // these are for the entry, and the others are for the account
+    if (m_page > 0 && command.action != GoldAction::DIGITAL_EDIT &&
+        command.action != GoldAction::DIGITAL_DELETE
+    )
         id = m_page;
     if (m_page == PAGE_ALL)
         id = -1;
@@ -1323,7 +1390,7 @@ void GoldPanel::showReportMenu(wxWindow* win, const wxPoint& pos)
         w_frame->openGoldReport(i - 1);
 }
 
-// Double-click: open the part or the account, or edit the item.
+// Double-click: open the part or the account, or edit the item or the entry.
 void GoldPanel::onListItemActivated()
 {
     const Row* row_n = selected();
@@ -1339,6 +1406,8 @@ void GoldPanel::onListItemActivated()
     }
     else if (isItemPage())
         w_frame->runGoldAction(GoldAction::PIECE_EDIT, row_n->id);
+    else if (m_page > 0)
+        w_frame->runGoldAction(GoldAction::DIGITAL_EDIT, row_n->id);
 }
 
 // The key Delete. Return false if there is nothing to delete.

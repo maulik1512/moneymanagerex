@@ -30,7 +30,7 @@ enum class GoldAction
     // id: account of the digital gold; it may be -1 for buy, sell, and mint
     DIGITAL_NEW, DIGITAL_BUY, DIGITAL_SELL, DIGITAL_MINT,
     // id: transaction of the entry
-    DIGITAL_DELETE,
+    DIGITAL_EDIT, DIGITAL_DELETE,
     // id: asset
     PIECE_NEW, PIECE_EDIT, PIECE_OUT, PIECE_OWNED, PIECE_DELETE,
     // buy something for somebody else

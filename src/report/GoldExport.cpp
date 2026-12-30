@@ -18,6 +18,7 @@
 #include "GoldExport.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "util/mmXlsx.h"
 #include "model/AccountModel.h"
@@ -198,7 +199,9 @@ static mmXlsx::Sheet payments_sheet()
             row.id   = asset_d.m_id;
             row.date = date;
             row.row  = {
-                mmXlsx::date(date), mmXlsx::text(asset_d.m_name), mmXlsx::text(from), money(amount)
+                mmXlsx::date(date), mmXlsx::text(asset_d.m_name), mmXlsx::text(from),
+                // a round off can be negative
+                money(amount, true)
             };
             row_a.push_back(row);
         };
@@ -225,6 +228,8 @@ static mmXlsx::Sheet payments_sheet()
             continue;
         if (piece.m_old_gold > 0)
             add(asset_d.m_start_date.isoDate(), _t("Old Jewellery Not in My List"), piece.m_old_gold);
+        if (std::abs(piece.m_round_off) >= s_cent)
+            add(piece.m_round_off_date, _t("Round Off"), piece.m_round_off);
         const double outside = piece.figures(asset_d).outside;
         if (outside >= s_cent)
             add(asset_d.m_start_date.isoDate(), _t("Marked as Paid"), outside);
