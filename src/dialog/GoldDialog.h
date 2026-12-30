@@ -20,6 +20,7 @@
 
 #include "base/_defs.h"
 #include "base/_types.h"
+#include <vector>
 
 // Everything the user can do with gold plans, digital gold and jewellery.
 enum class GoldAction
@@ -34,6 +35,8 @@ enum class GoldAction
     PIECE_NEW, PIECE_EDIT, PIECE_OUT, PIECE_OWNED, PIECE_DELETE,
     // buy something for somebody else
     PIECE_GIVE,
+    // for many assets, see mark_gold_paid()
+    PIECE_PAID,
     // types of jewellery, shops and persons
     LISTS,
     RATE
@@ -41,3 +44,6 @@ enum class GoldAction
 
 // Ask the user and save. Return true if something was changed.
 bool run_gold_action(wxWindow* win, GoldAction action, int64 id = -1);
+
+// What is left to pay for these pieces was paid, but not from an account.
+bool mark_gold_paid(wxWindow* win, const std::vector<int64>& asset_id_a);

@@ -289,6 +289,7 @@ public:
     // Jewellery & Gold
     // ask the user and save, then refresh the navigator and the page
     void runGoldAction(GoldAction action, int64 id);
+    void markGoldPaid(const std::vector<int64>& asset_id_a);
     void openGoldPage(int64 page);
     // type: GoldReport::TYPE
     void openGoldReport(int type);

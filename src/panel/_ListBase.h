@@ -98,7 +98,8 @@ private:
     bool m_hasExpandableCols = false;
 
 public:
-    ListBase(wxWindow* parent_win, wxWindowID win_id);
+    // is_multiple: more than one row can be selected
+    ListBase(wxWindow* parent_win, wxWindowID win_id, bool is_multiple = false);
     virtual ~ListBase();
 
     void createColumns();

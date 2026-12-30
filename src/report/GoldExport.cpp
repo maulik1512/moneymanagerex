@@ -26,6 +26,8 @@
 #include "model/Gold.h"
 #include "model/TrxModel.h"
 
+static const double s_cent = 0.005;
+
 // An unknown amount or weight is 0, and it is left blank.
 static mmXlsx::Cell money(double value, bool is_known)
 {
@@ -219,8 +221,13 @@ static mmXlsx::Sheet payments_sheet()
                 GoldPiece::find(melt.m_asset_id).status_name(false) + ")", melt.m_amount
             );
         }
-        if (!piece.m_is_gift && piece.m_old_gold > 0)
+        if (piece.m_is_gift)
+            continue;
+        if (piece.m_old_gold > 0)
             add(asset_d.m_start_date.isoDate(), _t("Old Jewellery in Exchange"), piece.m_old_gold);
+        const double outside = piece.figures(asset_d).outside;
+        if (outside >= s_cent)
+            add(asset_d.m_start_date.isoDate(), _t("Not from My Accounts"), outside);
     }
     add_rows(sheet, row_a);
     return sheet;

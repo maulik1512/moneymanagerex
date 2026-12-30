@@ -62,6 +62,7 @@ private:
 
     const LAYOUT m_layout;
     GoldPanel* w_panel = nullptr;
+    bool m_is_update_pending = false;
 
 public:
     GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout);
@@ -80,13 +81,19 @@ private:
     virtual auto OnGetItemText(long item, long col_nr) const -> wxString override;
     virtual int  OnGetItemImage(long item) const override;
 
-    // show the rows of the panel again, and select one of them
-    void doRefreshItems(int64 select_id);
+    // show the rows of the panel again, and select those with these ids
+    void doRefreshItems(const std::vector<int64>& select_id_a);
+    // select one row and no other; or none
     void selectRow(long row);
+    auto selectedRows() const -> std::vector<long>;
+    // Show the details once, also after many events. The control does not send
+    // an event for each row, when many rows are selected with Shift.
+    void updateLater();
 
     void onMouseRightClick(  wxMouseEvent& event);
     void onListLeftClick(    wxMouseEvent& event);
     void onListItemActivated(wxListEvent&  event);
     void onListItemChanged(  wxListEvent&  event);
     void onListKeyDown(      wxListEvent&  event);
+    void onKeyDown(          wxKeyEvent&   event);
 };

@@ -19,6 +19,8 @@
 #include "GoldList.h"
 #include "GoldPanel.h"
 
+#include <algorithm>
+
 #include "util/mmImage.h"
 #include "model/SettingModel.h"
 
@@ -28,7 +30,9 @@ wxBEGIN_EVENT_TABLE(GoldList, ListBase)
     EVT_LIST_ITEM_ACTIVATED(wxID_ANY, GoldList::onListItemActivated)
     EVT_LIST_ITEM_SELECTED(wxID_ANY,  GoldList::onListItemChanged)
     EVT_LIST_ITEM_DESELECTED(wxID_ANY, GoldList::onListItemChanged)
+    EVT_LIST_ITEM_FOCUSED(wxID_ANY,   GoldList::onListItemChanged)
     EVT_LIST_KEY_DOWN(wxID_ANY,       GoldList::onListKeyDown)
+    EVT_KEY_DOWN(                     GoldList::onKeyDown)
 wxEND_EVENT_TABLE()
 
 // The columns agree with the cells filled by GoldPanel.
@@ -177,7 +181,7 @@ static wxListItemAttr* new_returned_attr(const wxListItemAttr& attr)
 }
 
 GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
-    ListBase(parent_win, wxID_ANY),
+    ListBase(parent_win, wxID_ANY, layout == LAYOUT_JEWELLERY || layout == LAYOUT_GIFTS),
     w_dim_attr1(new_dim_attr(*w_attr1)),
     w_dim_attr2(new_dim_attr(*w_attr2)),
     w_melted_attr1(new_melted_attr(*w_attr1)),
@@ -215,6 +219,9 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
         m_sort_col_id = { date_id >= 0 ? date_id : 1 };
         m_sort_asc    = { date_id < 0 };
     }
+    Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& event) { updateLater(); event.Skip(); });
+    Bind(wxEVT_KEY_UP,  [this](wxKeyEvent& event)   { updateLater(); event.Skip(); });
+
     const bool is_first = SettingModel::instance().getRaw("LIST_" + m_setting_name, "").empty();
     createColumns();
 
@@ -264,8 +271,9 @@ wxListItemAttr* GoldList::OnGetItemAttr(long row) const
     return (row % 2) ? w_dim_attr2.get() : w_dim_attr1.get();
 }
 
-void GoldList::doRefreshItems(int64 select_id)
+void GoldList::doRefreshItems(const std::vector<int64>& select_id_a)
 {
+    selectRow(-1);
     DeleteAllItems();
     const long count = static_cast<long>(w_panel->m_row_a.size());
     SetItemCount(count);
@@ -273,19 +281,49 @@ void GoldList::doRefreshItems(int64 select_id)
         RefreshItems(0, count - 1);
 
     // with only one, there is nothing to choose
-    long select_row = (count == 1) ? 0 : -1;
-    for (long i = 0; i < count; ++i) {
-        if (select_id > 0 && w_panel->m_row_a[i].id == select_id)
-            select_row = i;
+    std::vector<long> row_a;
+    if (count == 1)
+        row_a.push_back(0);
+    else {
+        for (long i = 0; i < count; ++i) {
+            const int64 id = w_panel->m_row_a[i].id;
+            if (std::find(select_id_a.begin(), select_id_a.end(), id) != select_id_a.end())
+                row_a.push_back(i);
+        }
     }
-    selectRow(select_row);
+    selectRow(row_a.empty() ? -1 : row_a.front());
+    for (size_t i = 1; i < row_a.size(); ++i)
+        SetItemState(row_a[i], wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+    if (row_a.size() > 1)
+        w_panel->updateBottomPanel();
+}
+
+std::vector<long> GoldList::selectedRows() const
+{
+    std::vector<long> row_a;
+    long row = -1;
+    while ((row = GetNextItem(row, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED)) != -1)
+        row_a.push_back(row);
+    return row_a;
+}
+
+void GoldList::updateLater()
+{
+    if (m_is_update_pending)
+        return;
+    m_is_update_pending = true;
+    CallAfter([this]() {
+        m_is_update_pending = false;
+        w_panel->updateBottomPanel();
+    });
 }
 
 void GoldList::selectRow(long row)
 {
-    const long old_row = GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
-    if (old_row >= 0 && old_row != row)
-        SetItemState(old_row, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+    for (long old_row : selectedRows()) {
+        if (old_row != row)
+            SetItemState(old_row, 0, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+    }
     if (row >= 0) {
         SetItemState(row,
             wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
@@ -313,16 +351,20 @@ void GoldList::onColClick(wxListEvent& event)
     updateSortIcon();
     savePref();
 
-    const GoldPanel::Row* row_n = w_panel->selected();
-    const int64 select_id = row_n ? row_n->id : int64(-1);
+    const std::vector<int64> select_id_a = w_panel->selectedIds();
     w_panel->sortList();
-    doRefreshItems(select_id);
+    doRefreshItems(select_id_a);
 }
 
 void GoldList::onMouseRightClick(wxMouseEvent& event)
 {
     int flags = wxLIST_HITTEST_ONITEM;
-    selectRow(HitTest(event.GetPosition(), flags));
+    const long row = HitTest(event.GetPosition(), flags);
+    // the menu is for all selected rows, if it is opened on one of them
+    if (row < 0 || GetItemState(row, wxLIST_STATE_SELECTED) == 0)
+        selectRow(row);
+    else
+        w_panel->updateBottomPanel();
     w_panel->showPopupMenu(this, event.GetPosition());
 }
 
@@ -341,7 +383,20 @@ void GoldList::onListItemActivated(wxListEvent& WXUNUSED(event))
 
 void GoldList::onListItemChanged(wxListEvent& WXUNUSED(event))
 {
-    w_panel->updateBottomPanel();
+    updateLater();
+}
+
+void GoldList::onKeyDown(wxKeyEvent& event)
+{
+    if (event.GetModifiers() != wxMOD_CONTROL || event.GetKeyCode() != 'A' ||
+        HasFlag(wxLC_SINGLE_SEL)
+    ) {
+        event.Skip();
+        return;
+    }
+    for (long row = 0; row < GetItemCount(); ++row)
+        SetItemState(row, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+    updateLater();
 }
 
 void GoldList::onListKeyDown(wxListEvent& event)

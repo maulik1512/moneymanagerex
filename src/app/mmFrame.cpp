@@ -4143,6 +4143,14 @@ void mmFrame::runGoldAction(GoldAction action, int64 id)
     });
 }
 
+void mmFrame::markGoldPaid(const std::vector<int64>& asset_id_a)
+{
+    CallAfter([this, asset_id_a]() {
+        if (m_db && mark_gold_paid(this, asset_id_a))
+            refreshAfterGold();
+    });
+}
+
 void mmFrame::refreshAfterGold()
 {
     // the items are created again: keep what is selected

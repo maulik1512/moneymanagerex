@@ -173,9 +173,9 @@ struct GoldPiece
         double value       = 0.0;   // today, or what it was sold, melted, etc. for
         bool   has_gain    = false; // the base is known, and it was not given
         double gain        = 0.0;
-        double paid        = 0.0;   // all that is recorded, until today
-        double left        = 0.0;   // of the bill, if a payment is recorded
-        double due         = 0.0;   // the same, if it is taken off the total worth
+        double paid        = 0.0;   // until today
+        double outside     = 0.0;   // the part of it that no account has paid
+        double left        = 0.0;   // still to be paid; it is taken off the total worth
         double melted_left = 0.0;   // still owed by the shop
     };
 
@@ -188,7 +188,9 @@ struct GoldPiece
     double   m_fineness    = 0.0;    // the other metals: parts per 1000
     wxString m_category;             // necklace, ring, etc.
     wxString m_owner;                // the person it belongs to
-    double   m_typed_cost  = 0.0;    // if there is no bill and no payment
+    // From an earlier version, if there is no bill and no payment. It was not paid
+    // from an account. When the piece is edited, it becomes the total of the bill.
+    double   m_typed_cost  = 0.0;
     bool     m_is_gift     = false;  // received as a gift, or inherited
     wxString m_out_date;             // when it was sold or given; empty if owned
     bool     m_given       = false;
@@ -211,7 +213,8 @@ struct GoldPiece
     double   m_total        = 0.0;
     double   m_old_gold     = 0.0;   // given in exchange; it moves no money
     std::vector<Melt> m_melt_a;      // paid with melted pieces
-    bool     m_pay_later    = false; // the rest of the bill is still to be paid
+    // The rest of the bill was paid, but not from an account; since the first day.
+    bool     m_is_paid_outside = false;
 
     // If it was melted: m_out_date is the date. The shop owes the value until it
     // is used for other pieces.
@@ -327,11 +330,17 @@ struct GoldPiece
 
     // paid with melted pieces, until a date
     double melted(const mmDate& date = mmDate::max()) const;
-    // The part of the bill that was not paid; negative if too much was paid.
+    // The part of the bill that has no payment; negative if too much was paid.
     double left(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
-    // the same, if the user has said that it will be paid later; or 0. Nothing
-    // is due any more after the piece was returned.
-    double due(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
+    // What is still to be paid, without what was paid outside of the accounts. It
+    // is 0 if less than 1 is left, which is only a different rounding.
+    double unpaid(
+        const Bill& b, const Linked& l, const mmDate& date, double outside
+    ) const;
+    // The same, on a date; nothing is due any more after the piece was returned.
+    double due(
+        const AssetData& asset_d, const Bill& b, const Linked& l, const mmDate& date
+    ) const;
 
     // the pieces that were paid with this melted piece
     static auto uses(int64 asset_id) -> std::vector<Melt>;
@@ -373,12 +382,11 @@ struct JewelleryTotals
     double metal_a[Metal::COUNT] = {};          // net weight of the other metals
     // also of what is not owned any more
     double left       = 0.0;    // still to be paid
-    double due        = 0.0;    // the part of it that is taken off the total worth
     double melted     = 0.0;    // still owed by shops
 
     void add(const GoldPiece& piece, const GoldPiece::Figures& f);
     // what counts in all totals of the application
-    double worth() const { return value + melted - due; }
+    double worth() const { return value + melted - left; }
     // The weights with their names. 24, 22, 18 and 14 karat are always there.
     auto weights() const -> std::vector<std::pair<wxString, double>>;
 };

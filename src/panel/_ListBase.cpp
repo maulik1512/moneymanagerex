@@ -43,10 +43,11 @@ const std::vector<int> ListColumnInfo::getListId(const std::vector<ListColumnInf
 
 //----------------------------------------------------------------------------
 
-ListBase::ListBase(wxWindow* parent_win, wxWindowID win_id) :
+ListBase::ListBase(wxWindow* parent_win, wxWindowID win_id, bool is_multiple) :
     wxListCtrl(
         parent_win, win_id, wxDefaultPosition, wxDefaultSize,
-        wxLC_REPORT | wxLC_HRULES | wxLC_VRULES | wxLC_VIRTUAL | wxLC_SINGLE_SEL | wxLC_AUTOARRANGE
+        wxLC_REPORT | wxLC_HRULES | wxLC_VRULES | wxLC_VIRTUAL | wxLC_AUTOARRANGE |
+            (is_multiple ? 0 : wxLC_SINGLE_SEL)
     ),
     w_attr1(new wxListItemAttr(
         *mmUserColor::bestFontColor(mmImage::themeMetaColour(mmImage::COLOR_LISTALT0)),

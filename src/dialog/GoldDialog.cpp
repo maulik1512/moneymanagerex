@@ -1466,7 +1466,7 @@ private:
     wxString m_old_name;
     int m_how = HOW_BOUGHT;
     bool m_is_qty_auto   = false;   // the quantity follows the type
-    bool m_is_later_auto = false;   // the tick follows what is left to pay
+
     wxArrayInt64 m_gold_id_a;
     std::vector<mmTextCtrl*> m_number_a;    // the fields that may be blank
 
@@ -1530,11 +1530,10 @@ private:
     wxButton*     w_change_btn     = nullptr;
     wxButton*     w_remove_btn     = nullptr;
     mmTextCtrl*   w_old_gold_text  = nullptr;
-    mmTextCtrl*   w_cost_text      = nullptr;
     wxStaticText* w_total_label    = nullptr;
     wxStaticText* w_paid_label     = nullptr;
     wxStaticText* w_left_label     = nullptr;
-    wxCheckBox*   w_later_check    = nullptr;
+    wxCheckBox*   w_outside_check  = nullptr;
     wxStaticText* w_value_label    = nullptr;
 
 public:
@@ -1580,7 +1579,7 @@ private:
     bool checkPayments(const mmDate& date);
     bool checkPlan(int64 plan_id);
     bool checkDigital(const mmDate& date, int64& gold_id, double& grams);
-    bool save(GoldPiece& piece, double cost, int64 gold_id, double grams);
+    bool save(GoldPiece& piece, int64 gold_id, double grams);
     bool saveMint(GoldPiece& piece, int64 gold_id, double grams);
     bool savePayments(GoldPiece& piece);
 };
@@ -1594,6 +1593,17 @@ GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
         m_piece = GoldPiece::find(id);
         m_old_name = m_asset_d.m_name;
         loadPayments();
+        // an earlier version had a cost without a bill; now it is the total
+        if (!m_piece.m_is_gift && !m_piece.m_is_minted && !m_piece.bill().is_known &&
+            m_old_payment_a.empty()
+        ) {
+            const double cost = m_piece.cost(m_asset_d);
+            if (cost >= s_cent) {
+                m_piece.m_total = cost;
+                m_piece.m_is_paid_outside = true;
+            }
+        }
+        m_piece.m_typed_cost = 0.0;
     }
     m_piece.m_is_minted = m_piece.m_is_minted || m_mode == MODE_MINT;
 
@@ -1674,7 +1684,6 @@ void GoldPieceDialog::addPlanPayment(int64 plan_id)
     payment.is_auto      = true;
     payment.is_date_auto = true;
     m_payment_a.push_back(payment);
-    m_is_later_auto = true;
 }
 
 void GoldPieceDialog::createControls(int64 id)
@@ -1688,7 +1697,7 @@ void GoldPieceDialog::createControls(int64 id)
     for (mmTextCtrl* text : {
         w_weight_text, w_gross_text, w_diamond_ct, w_diamond_text, w_stone_ct, w_stone_text,
         w_rate_text, w_making_text, w_extra_text, w_discount_text, w_gst_text,
-        w_price_text, w_total_text, w_old_gold_text, w_cost_text,
+        w_price_text, w_total_text, w_old_gold_text,
         w_gift_gold_text, w_gift_text
     }) {
         if (text)
@@ -1723,10 +1732,7 @@ void GoldPieceDialog::createControls(int64 id)
         m_is_qty_auto = false;
         event.Skip();
     });
-    w_later_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event) {
-        m_is_later_auto = false;
-        event.Skip();
-    });
+    w_outside_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { updateBill(); });
     if (w_how_choice) {
         w_how_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { onHow(); });
         w_gift_rate_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onGiftRate(); });
@@ -1852,14 +1858,6 @@ void GoldPieceDialog::createPieceBox(wxSizer* row_sizer)
         GoldNames::find_all(GoldNames::PERSONS)
     );
 
-    w_date_picker = add_date(panel, grid, _t("Date"));
-    if (m_mode == MODE_EDIT) {
-        mmDate date = m_asset_d.m_start_date;
-        w_date_picker->setValue(date.dateTime());
-        // the digital gold left on this date
-        w_date_picker->Enable(!m_piece.m_is_minted);
-    }
-
     add_label(panel, grid, _t("Metal and Purity"));
     wxBoxSizer* metal_sizer = new wxBoxSizer(wxHORIZONTAL);
     w_metal_choice = new wxChoice(panel, wxID_ANY);
@@ -1895,7 +1893,7 @@ void GoldPieceDialog::createPieceBox(wxSizer* row_sizer)
     w_stone_text = add_amount(panel, grid, currency_n, m_piece.m_stone_cost);
 
     w_notes_text = add_notes(box, m_asset_d.m_notes);
-    // this box has the most fields
+    // it takes what is left of the height of the other boxes
     w_notes_text->SetMinSize(FromDIP(wxSize(220, 55)));
 }
 
@@ -1906,6 +1904,14 @@ void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
     const Box box = add_box(this, row_sizer, is_minted ? _t("Bill for the Charges") : _t("Bill"));
     wxWindow* panel = box.panel;
     wxFlexGridSizer* grid = box.grid;
+
+    w_date_picker = add_date(panel, grid, _t("Date"));
+    if (m_mode == MODE_EDIT) {
+        mmDate date = m_asset_d.m_start_date;
+        w_date_picker->setValue(date.dateTime());
+        // the digital gold left on this date
+        w_date_picker->Enable(!m_piece.m_is_minted);
+    }
 
     // a piece bought with a plan comes from its jeweller, see addPlanPayment()
     add_label(panel, grid, _t("Shop"));
@@ -1943,9 +1949,9 @@ void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
     w_discount_text = add_amount(panel, grid, currency_n, m_piece.m_discount);
     add_label(panel, grid, _t("GST %"));
     w_gst_text = add_number(panel, grid, m_piece.m_gst, 2);
-    add_label(panel, grid, _t("Bill Total"));
+    add_label(panel, grid, _t("Bill Total or Cost"));
     w_total_text = add_amount(panel, grid, currency_n, m_piece.m_total);
-    mmToolTip(w_total_text, _t("Leave it blank to work it out, rounded up to the next whole amount"));
+    mmToolTip(w_total_text, _t("You can enter only this amount, if you do not have the details of the bill. With the details, leave it blank to work it out, rounded up to the next whole amount."));
 
     if (!is_minted)
         w_gold_label = add_result(panel, grid, _t("Metal Cost"));
@@ -2081,26 +2087,20 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         mmToolTip(w_old_gold_text,
             _t("What the shop gave for old jewellery that is not in your list. It pays a part of the bill, but no account changes.")
         );
-        double cost = m_piece.m_typed_cost;
-        if (cost <= 0 && !m_piece.bill().is_known && m_payment_a.empty())
-            cost = std::max(m_asset_d.m_value, 0.0);
-        add_label(panel, grid, _t("Cost, Without a Bill"));
-        w_cost_text = add_amount(panel, grid, currency_n, cost);
-        mmToolTip(w_cost_text,
-            _t("What was paid, if you do not enter the bill or an account. It is not taken from any account.")
-        );
     }
     w_total_label = add_result(panel, grid, _t("Bill Total"), true);
     w_paid_label  = add_result(panel, grid, _t("Paid"));
-    mmToolTip(w_paid_label, _t("The payments and the old jewellery in exchange"));
+    mmToolTip(w_paid_label, _t("The payments, the old jewellery in exchange, and what was not paid from your accounts"));
     w_left_label  = add_result(panel, grid, _t("Left to Pay"), true);
-    grid->AddSpacer(0);
-    w_later_check = new wxCheckBox(panel, wxID_ANY, _t("Pay the Rest Later"));
-    w_later_check->SetValue(m_piece.m_pay_later);
-    mmToolTip(w_later_check,
-        _t("Tick it if this money is still to be paid, e.g., with the next credit card bill. Until then it is taken off your total financial worth. Add the payment here when you have paid.")
+    mmToolTip(w_left_label, _t("It is taken off your total financial worth until you add the payment here."));
+    w_outside_check = new wxCheckBox(w_pay_panel, wxID_ANY,
+        _t("Already Paid, Not from My Accounts")
     );
-    grid->Add(w_later_check, g_flagsH);
+    w_outside_check->SetValue(m_piece.m_is_paid_outside);
+    mmToolTip(w_outside_check,
+        _t("Tick it for an old purchase, or if the money did not come from an account in this app. The rest of the bill then counts as paid. No account changes.")
+    );
+    pay_sizer->Add(w_outside_check, g_flagsV);
 
     wxPanel* value_panel = nullptr;
     wxFlexGridSizer* value_grid = add_grid(box.frame, box.sizer, value_panel);
@@ -2138,7 +2138,7 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_price        = live(w_price_text);
     piece.m_total        = live(w_total_text);
     piece.m_old_gold     = piece.m_is_gift ? 0.0 : live(w_old_gold_text);
-    piece.m_pay_later    = !piece.m_is_gift && w_later_check->GetValue();
+    piece.m_is_paid_outside = !piece.m_is_gift && w_outside_check->GetValue();
     piece.m_gift_from     = is_gift() ? clean(w_from_combo) : wxString("");
     piece.m_gift_occasion = is_gift() ? clean(w_gift_occasion) : wxString("");
     piece.m_gift_gold     = is_gift() ? live(w_gift_gold_text) : 0.0;
@@ -2214,12 +2214,11 @@ void GoldPieceDialog::updateBill()
     for (const GoldPayment& payment : m_payment_a)
         paid += payment.amount;
     const bool has_left = !piece.m_is_gift && b.is_known;
+    // the rest was not paid from an account
+    if (has_left && piece.m_is_paid_outside)
+        paid = std::max(paid, b.total);
     show_result(w_paid_label, !piece.m_is_gift, paid);
     show_result(w_left_label, has_left, b.total - paid);
-    // the user can still take the tick away
-    if (m_is_later_auto && has_left)
-        w_later_check->SetValue(!m_payment_a.empty() && b.total - paid >= 1.0);
-    w_later_check->Enable(has_left && b.total - paid >= s_cent);
 
     if (w_gift_panel) {
         // with a bill, the approximate values are not needed
@@ -2232,8 +2231,7 @@ void GoldPieceDialog::updateBill()
     }
     if (w_old_gold_text)
         w_old_gold_text->Enable(!piece.m_is_gift);
-    if (w_cost_text)
-        w_cost_text->Enable(!piece.m_is_gift && !b.is_known && m_payment_a.empty());
+
     showPayments();
 
     const double rate = piece.rate_on(mmDate::today());
@@ -2366,7 +2364,6 @@ void GoldPieceDialog::onAddPayment()
     payment = dlg.payment();
     payment.is_date_auto = is_date_auto;
     m_payment_a.push_back(payment);
-    m_is_later_auto = true;
     updateBill();
 }
 
@@ -2588,7 +2585,7 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
     const wxString name = clean(w_name_text);
     if (name.empty())
         return mmErrorDialogs::InvalidName(w_name_text);
-    double cost = -1.0;     // it was not asked
+
     for (mmTextCtrl* text : m_number_a) {
         double value = 0.0;
         // a discount may be typed with a minus
@@ -2596,8 +2593,6 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
             continue;
         if (!check_optional(text, value, text != w_discount_text))
             return;
-        if (text == w_cost_text)
-            cost = value;
     }
     updateBill();
     GoldPiece piece = typedPiece();
@@ -2635,15 +2630,14 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
     m_asset_d.m_name       = name;
     m_asset_d.m_start_date = date;
     m_asset_d.m_notes      = clean(w_notes_text);
-    if (!save(piece, cost, gold_id, grams)) {
+    if (!save(piece, gold_id, grams)) {
         m_asset_d = old_asset_d;
         return save_failed(this);
     }
     EndModal(wxID_OK);
 }
 
-// cost: what was typed without a bill, or -1 if it was not asked
-bool GoldPieceDialog::save(GoldPiece& piece, double cost, int64 gold_id, double grams)
+bool GoldPieceDialog::save(GoldPiece& piece, int64 gold_id, double grams)
 {
     // the balance of the plans before the change
     std::map<int64, double> plan_m;
@@ -2677,24 +2671,20 @@ bool GoldPieceDialog::save(GoldPiece& piece, double cost, int64 gold_id, double 
     ok = ok && savePayments(piece) && piece.save();
 
     // The value of an asset with payments is what was paid, as in the accounts.
-    // Otherwise only what was typed is stored.
+    // Otherwise only the total that was typed is stored.
     const GoldPiece::Linked l = GoldPiece::linked(m_asset_d);
     if (piece.m_to_give)
         m_asset_d.m_value = 0.0;
     else if (l.paid + l.digital > 0 || l.received > 0)
         m_asset_d.m_value = l.paid + l.digital - l.received;
     else if (piece.m_is_gift) {
-        if (piece.m_typed_cost > 0 || !m_old_payment_a.empty() || m_piece.m_to_give ||
+        if (!m_old_payment_a.empty() || m_piece.m_to_give ||
             m_piece.bill().is_known || piece.received_value(piece.bill()) > 0
         )
             m_asset_d.m_value = 0.0;
     }
     else
-        m_asset_d.m_value = (cost >= 0) ? cost : piece.m_total;
-    if (piece.m_is_gift)
-        piece.m_typed_cost = 0.0;
-    else if (cost >= 0)
-        piece.m_typed_cost = cost;
+        m_asset_d.m_value = piece.m_total;
     ok = ok && AssetModel::instance().save_data_n(m_asset_d) && piece.save();
     ok = ok && GoldNames::add(GoldNames::TYPES, piece.m_category) &&
         GoldNames::add(GoldNames::SHOPS, piece.m_shop);
@@ -3731,6 +3721,50 @@ static bool delete_piece(wxWindow* win, int64 asset_id)
         AccountData account_d = *AccountModel::instance().get_idN_data_n(plan_id);
         account_d.m_status = AccountStatus(AccountStatus::e_open);
         ok = ok && AccountModel::instance().save_data_n(account_d);
+    }
+    if (!end_save(ok)) {
+        save_failed(win);
+        return false;
+    }
+    return true;
+}
+
+bool mark_gold_paid(wxWindow* win, const std::vector<int64>& asset_id_a)
+{
+    std::vector<GoldPiece> piece_a;
+    double sum = 0.0;
+    for (const int64& asset_id : asset_id_a) {
+        const AssetData* asset_n = AssetModel::instance().get_idN_data_n(asset_id);
+        if (!asset_n)
+            continue;
+        const AssetData asset_d = *asset_n;
+        const GoldPiece piece = GoldPiece::find(asset_id);
+        const double left = piece.figures(asset_d).left;
+        if (left <= 0)
+            continue;
+        piece_a.push_back(piece);
+        sum += left;
+    }
+    if (piece_a.empty()) {
+        warn(win, _t("Nothing is left to pay for the selected entries."));
+        return false;
+    }
+    const int count = static_cast<int>(piece_a.size());
+    if (!confirm(win, wxString::Format(
+        wxPLURAL(
+            "%d entry with %s left to pay is marked as already paid, but not from your accounts. No account changes.",
+            "%d entries with %s left to pay are marked as already paid, but not from your accounts. No account changes.",
+            count
+        ),
+        count, CurrencyModel::instance().toCurrency(sum)
+    )))
+        return false;
+
+    begin_save();
+    bool ok = true;
+    for (GoldPiece& piece : piece_a) {
+        piece.m_is_paid_outside = true;
+        ok = ok && piece.save();
     }
     if (!end_save(ok)) {
         save_failed(win);

@@ -439,8 +439,8 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
         piece.m_mint_trx_id = int64(static_cast<wxLongLong_t>(j_doc["MINT"].GetInt64()));
     piece.m_is_minted = piece.m_mint_trx_id > 0;
 
-    if (j_doc.HasMember("LATER") && j_doc["LATER"].IsBool())
-        piece.m_pay_later = j_doc["LATER"].GetBool();
+    if (j_doc.HasMember("PAID_OUTSIDE") && j_doc["PAID_OUTSIDE"].IsBool())
+        piece.m_is_paid_outside = j_doc["PAID_OUTSIDE"].GetBool();
     if (j_doc.HasMember("MELT") && j_doc["MELT"].IsBool())
         piece.m_is_melted = j_doc["MELT"].GetBool() && piece.is_out();
     if (j_doc.HasMember("RETURNED") && j_doc["RETURNED"].IsBool())
@@ -580,8 +580,8 @@ bool GoldPiece::save() const
     json_writer.Bool(m_is_gift);
     json_writer.Key("MINT");
     json_writer.Int64(m_mint_trx_id.GetValue());
-    json_writer.Key("LATER");
-    json_writer.Bool(m_pay_later);
+    json_writer.Key("PAID_OUTSIDE");
+    json_writer.Bool(m_is_paid_outside);
     if (!m_melt_a.empty()) {
         json_writer.Key("MELTED");
         json_writer.StartArray();
@@ -691,14 +691,13 @@ void GoldPiece::apply_value(
     const GoldPiece::Bill b = piece.bill();
     if (piece.m_to_give) {
         // it was never owned, but what is still to be paid is not free money
-        const double owed = piece.m_pay_later
-            ? piece.due(b, linked(asset_d, date), date) : 0.0;
+        const double owed = piece.due(asset_d, b, linked(asset_d, date), date);
         value = { 0.0 - owed, 0.0 - owed };
         return;
     }
     const Linked l = linked(trx_a);
     // this money is still in an account of the user, but it is not free
-    const double due = piece.due(b, l, date);
+    const double due = piece.due(asset_d, b, l, date);
     if (piece.is_out() && date.isoDate() >= piece.m_out_date) {
         const double owed = piece.melted_left(date) - due;
         value = { owed, owed };
@@ -807,19 +806,16 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     if (!m_is_gift) {
         // the same as in apply_value(), which has only the payments until today
         const Linked now = linked(trx_until(trx_a, today));
-        const double for_bill = now.paid + melted(today) + m_old_gold;
-        f.paid = for_bill + now.digital;
-        f.due  = due(f.bill, now, today);
-        // An earlier piece may have a bill and no payments: then it is not known
-        // what was paid. Less than 1 is only a different rounding.
-        double unpaid = 0.0;
-        if (m_pay_later || for_bill >= s_cent) {
-            unpaid = left(f.bill, now, today);
-            if (unpaid < (m_pay_later ? s_cent : 1.0))
-                unpaid = 0.0;
-        }
-        f.left = m_is_returned ? 0.0 : unpaid;
-        f.return_base = std::max(f.cost - unpaid, 0.0);
+        const double recorded = now.paid + now.digital + melted(today);
+        if (f.bill.is_known)
+            f.outside = m_is_paid_outside ? std::max(left(f.bill, now, today), 0.0) : 0.0;
+        else if (recorded <= 0)
+            // only a cost was entered
+            f.outside = f.cost - m_old_gold;
+        f.paid = recorded + m_old_gold + f.outside;
+        const double not_paid = unpaid(f.bill, now, today, f.outside);
+        f.left = m_is_returned ? 0.0 : not_paid;
+        f.return_base = std::max(f.cost - not_paid, 0.0);
     }
     else
         f.return_base = f.full_cost;
@@ -835,7 +831,7 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
         f.value = f.linked.received;
     else
         // what is still to be paid does not change the value of the piece
-        f.value = AssetModel::instance().get_data_value(asset_d).second + f.due;
+        f.value = AssetModel::instance().get_data_value(asset_d).second + f.left;
     // a piece that was returned before anything was paid has cost nothing
     f.has_gain = f.full_cost > 0 && !is_given();
     f.gain = f.has_gain ? f.value - f.base : 0.0;
@@ -902,12 +898,27 @@ double GoldPiece::left(const Bill& b, const Linked& l, const mmDate& date) const
         ? 0.0 : b.total - l.paid - melted(date) - m_old_gold;
 }
 
-double GoldPiece::due(const Bill& b, const Linked& l, const mmDate& date) const
-{
-    if (!m_pay_later || (m_is_returned && date.isoDate() >= m_out_date))
+double GoldPiece::unpaid(
+    const Bill& b, const Linked& l, const mmDate& date, double outside
+) const {
+    const double amount = b.is_known ? left(b, l, date) - outside : 0.0;
+    return (amount >= 1.0 - s_cent) ? amount : 0.0;
+}
+
+double GoldPiece::due(
+    const AssetData& asset_d, const Bill& b, const Linked& l, const mmDate& date
+) const {
+    if (m_is_gift || (m_is_returned && date.isoDate() >= m_out_date))
         return 0.0;
-    const double amount = left(b, l, date);
-    return (amount >= s_cent) ? amount : 0.0;
+    double outside = 0.0;
+    if (m_is_paid_outside && b.is_known) {
+        const mmDate today = mmDate::today();
+        if (date >= today)
+            return 0.0;
+        // the payments that are recorded now, also those after the date
+        outside = std::max(left(b, linked(asset_d, today), today), 0.0);
+    }
+    return unpaid(b, l, date, outside);
 }
 
 std::vector<GoldPiece::Melt> GoldPiece::uses(int64 asset_id)
@@ -1002,7 +1013,6 @@ const wxString GoldPiece::status_name(bool with_gift) const
 void JewelleryTotals::add(const GoldPiece& piece, const GoldPiece::Figures& f)
 {
     left   += f.left;
-    due    += f.due;
     melted += f.melted_left;
     if (piece.is_out())
         return;

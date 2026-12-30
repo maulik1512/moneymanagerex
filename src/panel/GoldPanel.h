@@ -60,6 +60,13 @@ private:
         bool is_gift   = false; // jewellery that was received as a gift
         bool is_given  = false; // it was the user's own jewellery
         bool is_returned = false; // jewellery; it went back to the shop
+        // jewellery and gifts: for the sums of the selected rows
+        int    qty      = 1;
+        double cost     = 0.0;
+        double value    = 0.0;
+        double gain     = 0.0;
+        bool   is_gain_known = false;   // the cost and the value are known
+        double left     = 0.0;  // still to be paid
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
@@ -120,7 +127,12 @@ private:
     ) -> wxString;
 
     auto row(long item) const -> const Row*;
+    // the selected row; null if it is not only one
     auto selected() const -> const Row*;
+    auto selectedRows() const -> std::vector<const Row*>;
+    auto selectedIds() const -> std::vector<int64>;
+    // the sums of more than one selected row
+    auto selectedInfo(const std::vector<const Row*>& row_a) const -> const wxString;
     auto getItem(long item, int col_id) const -> wxString;
     bool isEnabled(const Command& command) const;
     // what undoes a sale, a gift, etc. is there only if it can be used
