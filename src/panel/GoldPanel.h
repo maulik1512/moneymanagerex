@@ -54,14 +54,16 @@ private:
         int   icon   = 0;       // GoldList::ICON
         bool  is_dim = false;   // not owned any more
         std::vector<Cell> cell_a;   // the columns after the icon
-        wxString info;          // shown below the buttons
+        wxString info;          // shown below the buttons; not for jewellery
         bool has_gain = false;  // a plan with a gain or loss
-        bool is_melted = false; // jewellery; it is not owned any more
-        bool is_gift   = false; // jewellery that was received as a gift
-        bool is_given  = false; // it was the user's own jewellery
-        bool is_returned = false; // jewellery; it went back to the shop
-        bool is_exchanged = false; // the same as is_melted, with another name
-        // jewellery and gifts: for the sums of the selected rows
+        // jewellery and gifts
+        bool is_gift     = false;   // it was received as a gift
+        bool is_given    = false;   // it was the user's own jewellery
+        bool is_returned = false;   // it went back to the shop
+        bool is_traded   = false;   // the shop owes, or has owed, the value
+        bool is_exchanged() const { return is_traded && !is_returned; }
+        std::vector<wxString> search_a; // where a text is searched, in lower case
+        // for the sums of the selected rows
         int    qty      = 1;
         double cost     = 0.0;
         double value    = 0.0;
@@ -72,7 +74,7 @@ private:
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
     {
-        enum KIND { KIND_ACTION = 0, KIND_OPEN, KIND_REPORTS, KIND_EXPORT };
+        enum KIND { KIND_ACTION = 0, KIND_OPEN, KIND_REPORTS, KIND_EXPORT, KIND_ATTACHMENTS };
         KIND       kind = KIND_ACTION;
         GoldAction action = GoldAction::RATE;
         wxString   button;
@@ -80,6 +82,10 @@ private:
         wxString   menu;
         wxButton*  btn = nullptr;
     };
+
+    enum FILTER { FILTER_ALL = 0, FILTER_IN_STOCK, FILTER_GONE };
+    // the jewellery that is shown; it is kept until the application is closed
+    static FILTER s_filter;
 
     int64 m_page = PAGE_ALL;
     std::vector<Row> m_row_a;
@@ -92,7 +98,8 @@ private:
     GoldList*     w_list     = nullptr;
     wxStaticText* w_title    = nullptr;
     wxButton*     w_rate_btn = nullptr;
-    wxPanel*      w_bottom   = nullptr;
+    wxPanel*      w_legend   = nullptr; // what the colours of the rows mean
+    wxPanel*      w_bottom   = nullptr; // it has the buttons
     wxStaticText* w_info     = nullptr;
 
 public:
@@ -112,6 +119,10 @@ private:
 
     void createControls();
     void createCommands();
+    void addLegend(wxSizer* sizer);
+    void fillLegend();
+    void colourLegend();
+    void addFilterAndSearch(wxWindow* win, wxSizer* sizer, int height);
     void loadAll();
     void loadPlans();
     void loadDigital();
@@ -119,20 +130,19 @@ private:
     void loadJewellery();
     void loadGifts();
 
+    // The pages with items. They have a lower footer, a search, etc.
+    bool isItemPage() const { return m_page == PAGE_JEWELLERY || m_page == PAGE_GIFTS; }
     // the page can have silver and platinum
     bool hasPieces() const {
-        return m_page == PAGE_ALL || m_page == PAGE_JEWELLERY || m_page == PAGE_GIFTS;
+        return m_page == PAGE_ALL || isItemPage();
     }
-    static auto jewellery_info(
-        const AssetData& asset_d, const GoldPiece& piece, const GoldPiece::Figures& figures
-    ) -> wxString;
 
     auto row(long item) const -> const Row*;
     // the selected row; null if it is not only one
     auto selected() const -> const Row*;
     auto selectedRows() const -> std::vector<const Row*>;
     auto selectedIds() const -> std::vector<int64>;
-    // the sums of more than one selected row
+    // the sums of the selected rows
     auto selectedInfo(const std::vector<const Row*>& row_a) const -> const wxString;
     auto getItem(long item, int col_id) const -> wxString;
     bool isEnabled(const Command& command) const;
@@ -143,6 +153,10 @@ private:
     void showPopupMenu(wxWindow* win, const wxPoint& pos);
     void showReportMenu(wxWindow* win, const wxPoint& pos);
     void exportExcel();
+    // is_direct: if there is only one file, open it
+    void openAttachments(bool is_direct);
+    // select the next row that has the text
+    void searchText(const wxString& value);
     void runCommand(const Command& command);
     void onListItemActivated();
     bool deleteSelected();

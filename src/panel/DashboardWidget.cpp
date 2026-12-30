@@ -895,7 +895,7 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         if (piece.is_owned())
             count += piece.m_qty;
     }
-    // also the value of melted jewellery, and what is still to be paid
+    // also what shops owe for jewellery, and what is still to be paid
     if (count > 0 || std::abs(m_jewellery) >= 0.005)
         add_row(wxString::Format("gold:%d", static_cast<int>(GoldPanel::PAGE_JEWELLERY)),
             _t("Jewellery"),

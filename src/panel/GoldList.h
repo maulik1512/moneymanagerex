@@ -51,10 +51,8 @@ public:
     };
 
 private:
-    // rows of what is not owned any more
+    // rows of what is not owned any more, e.g., jewellery that was sold
     wxSharedPtr<wxListItemAttr> w_dim_attr1, w_dim_attr2;
-    // melted jewellery
-    wxSharedPtr<wxListItemAttr> w_melted_attr1, w_melted_attr2;
     // jewellery that was exchanged
     wxSharedPtr<wxListItemAttr> w_exchanged_attr1, w_exchanged_attr2;
     // jewellery that was returned to the shop
@@ -68,6 +66,16 @@ private:
 
 public:
     GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout);
+
+    // what the looks of the rows with jewellery mean
+    struct Look
+    {
+        wxString name;
+        wxColour colour;
+        bool     has_line;      // it is not in stock any more
+    };
+    auto looks() const -> std::vector<Look>;
+    auto rowBackground() const -> wxColour { return w_attr1->GetBackgroundColour(); }
 
 private:
     static auto layout_info(LAYOUT layout) -> const std::vector<ListColumnInfo>&;
@@ -83,9 +91,9 @@ private:
     virtual auto OnGetItemText(long item, long col_nr) const -> wxString override;
     virtual int  OnGetItemImage(long item) const override;
 #ifdef __WXMSW__
-    // draws a line through the rows of exchanged jewellery
+    // draws a line through the rows of jewellery that is not in stock any more
     virtual bool MSWOnNotify(int idCtrl, WXLPARAM lParam, WXLPARAM* result) override;
-    void drawExchangedLine(WXHDC hdc, long row) const;
+    void drawLine(WXHDC hdc, long row) const;
 #endif
 
     // show the rows of the panel again, and select those with these ids

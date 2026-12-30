@@ -149,8 +149,10 @@ struct GoldPiece
         double received = 0.0;  // when it was sold
     };
 
-    // A payment with the value that a shop owes for a melted piece. In a piece,
-    // m_asset_id is the melted piece; in uses(), it is the piece that was bought.
+    // A payment with the value that a shop owes for a piece it has taken. In a
+    // piece, m_asset_id is the one the shop took; in uses(), it is the piece that
+    // was bought. In the code and in the stored text, "melt" is this value: it
+    // was first made for jewellery that a shop melts.
     struct Melt
     {
         int64    m_asset_id = -1;
@@ -170,7 +172,7 @@ struct GoldPiece
         // bill was paid has cost only what was paid
         double base        = 0.0;
         double return_base = 0.0;   // the base, if the piece is returned
-        double value       = 0.0;   // today, or what it was sold, melted, etc. for
+        double value       = 0.0;   // today, or what it was sold, exchanged, etc. for
         bool   has_gain    = false; // the base is known, and it was not given
         double gain        = 0.0;
         double paid        = 0.0;   // until today
@@ -215,17 +217,17 @@ struct GoldPiece
     double   m_price        = 0.0;   // before the discount
     double   m_total        = 0.0;
     double   m_old_gold     = 0.0;   // given in exchange; it moves no money
-    std::vector<Melt> m_melt_a;      // paid with melted pieces
+    std::vector<Melt> m_melt_a;      // paid with exchanged or returned pieces
     // The rest of the bill was paid, but not from an account; since the first day.
     bool     m_is_paid_outside = false;
 
-    // If it was melted: m_out_date is the date. The shop owes the value until it
-    // is used for other pieces.
+    // If a shop has it, and owes its value until it is used for other pieces:
+    // it was exchanged, or it was returned and the shop keeps the refund.
+    // m_out_date is the date.
     bool     m_is_melted    = false;
     double   m_melt_value   = 0.0;
     wxString m_melt_shop;
-    // The same, but it was exchanged for other jewellery. Only the names differ.
-    bool     m_is_exchanged = false;
+
     // If it was returned to the shop. The refund went to an account, as in a
     // sale, or the shop keeps it; then m_is_melted is set too.
     bool     m_is_returned  = false;
@@ -258,8 +260,9 @@ struct GoldPiece
     static auto find_all() -> AssetModel::DataA;
 
 
-    // what was sold, given, melted or returned
+    // what was sold, given, exchanged or returned
     bool is_out() const { return !m_out_date.empty(); }
+    bool is_exchanged() const { return m_is_melted && !m_is_returned; }
     bool is_owned() const { return !is_out() && !m_to_give; }
     // it belongs to somebody else now
     bool is_given() const { return m_to_give || (is_out() && m_given); }
@@ -321,7 +324,7 @@ struct GoldPiece
     static bool save_stone_resale(int percent);
 
     // What the asset counts in all totals on a date: the value of its gold and
-    // stones, or what is left of a melted piece; less what is still to be paid.
+    // stones, or what the shop still owes for it; less what is still to be paid.
     // trx_a: the transactions of the asset until that date.
     static void apply_value(
         const AssetData& asset_d, const mmDate& date, const TrxModel::DataA& trx_a,
@@ -333,7 +336,7 @@ struct GoldPiece
     // what was paid or typed, without looking at the bill
     double paid(const AssetData& asset_d, const Linked& l) const;
 
-    // paid with melted pieces, until a date
+    // paid with exchanged or returned pieces, until a date
     double melted(const mmDate& date = mmDate::max()) const;
     // The part of the bill that has no payment; negative if too much was paid.
     double left(const Bill& b, const Linked& l, const mmDate& date = mmDate::max()) const;
@@ -347,14 +350,14 @@ struct GoldPiece
         const AssetData& asset_d, const Bill& b, const Linked& l, const mmDate& date
     ) const;
 
-    // the pieces that were paid with this melted piece
+    // the pieces that were paid with this one
     static auto uses(int64 asset_id) -> std::vector<Melt>;
     // The piece was paid with the other one, or with a piece that was, etc. Then
     // it cannot pay for the other one.
     static bool is_paid_with(int64 asset_id, int64 other_id);
     // their names, for a message; empty if there are none
     static auto used_by(int64 asset_id) -> wxString;
-    // what the shop still owes for this melted piece on a date
+    // what the shop still owes for this piece on a date
     double melted_left(const mmDate& date = mmDate::max()) const;
 };
 

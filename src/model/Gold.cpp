@@ -445,9 +445,7 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
         piece.m_is_melted = j_doc["MELT"].GetBool() && piece.is_out();
     if (j_doc.HasMember("RETURNED") && j_doc["RETURNED"].IsBool())
         piece.m_is_returned = j_doc["RETURNED"].GetBool() && piece.is_out();
-    if (j_doc.HasMember("EXCHANGED") && j_doc["EXCHANGED"].IsBool())
-        piece.m_is_exchanged = j_doc["EXCHANGED"].GetBool() &&
-            piece.m_is_melted && !piece.m_is_returned;
+
     read_number("MELT_VALUE",   piece.m_melt_value);
     read_text(  "MELT_SHOP",    piece.m_melt_shop);
     read_text(  "GIFT_FROM",      piece.m_gift_from);
@@ -487,7 +485,7 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
 struct PieceCache
 {
     std::map<int64, GoldPiece> piece_m;
-    // melted piece -> the pieces that were paid with it
+    // piece that a shop has -> the pieces that were paid with it
     std::map<int64, std::vector<GoldPiece::Melt>> use_m;
 };
 
@@ -602,7 +600,8 @@ bool GoldPiece::save() const
         json_writer.Key("MELT");
         json_writer.Bool(true);
         write_number("MELT_VALUE", m_melt_value);
-        if (m_is_exchanged) {
+        // for an earlier version, which had also melted pieces
+        if (is_exchanged()) {
             json_writer.Key("EXCHANGED");
             json_writer.Bool(true);
         }
@@ -1029,10 +1028,8 @@ const wxString GoldPiece::status_name(bool with_gift) const
         name = _t("Given");
     else if (m_is_returned)
         name = _t("Returned");
-    else if (m_is_exchanged)
+    else if (is_exchanged())
         name = _t("Exchanged");
-    else if (m_is_melted)
-        name = _t("Melted");
     else if (is_out())
         name = _t("Sold");
     if (with_gift && m_is_gift)

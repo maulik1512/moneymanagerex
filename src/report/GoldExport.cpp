@@ -216,8 +216,8 @@ static mmXlsx::Sheet payments_sheet()
             );
         }
         for (const GoldPiece::Melt& melt : piece.m_melt_a) {
-            const AssetData* melted_n = AssetModel::instance().get_idN_data_n(melt.m_asset_id);
-            add(melt.m_date, (melted_n ? melted_n->m_name : wxString("?")) + " (" +
+            const AssetData* source_n = AssetModel::instance().get_idN_data_n(melt.m_asset_id);
+            add(melt.m_date, (source_n ? source_n->m_name : wxString("?")) + " (" +
                 GoldPiece::find(melt.m_asset_id).status_name(false) + ")", melt.m_amount
             );
         }
