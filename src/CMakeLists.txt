@@ -131,6 +131,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     util/mmPath.cpp
     util/mmPath.h
     util/mmSQLite3Hook.h
+    util/mmXlsx.cpp
+    util/mmXlsx.h
     util/mmSepParser.cpp
     util/mmSepParser.h
     util/mmSingleChoice.cpp
@@ -476,6 +478,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     report/ForecastReport.h
     report/GeneralGroupReport.cpp
     report/GeneralGroupReport.h
+    report/GoldExport.cpp
+    report/GoldExport.h
     report/GoldReport.cpp
     report/GoldReport.h
     report/InExReport.cpp

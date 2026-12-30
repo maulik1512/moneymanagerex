@@ -64,7 +64,7 @@ private:
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
     {
-        enum KIND { KIND_ACTION = 0, KIND_OPEN, KIND_REPORTS };
+        enum KIND { KIND_ACTION = 0, KIND_OPEN, KIND_REPORTS, KIND_EXPORT };
         KIND       kind = KIND_ACTION;
         GoldAction action = GoldAction::RATE;
         wxString   button;
@@ -123,10 +123,13 @@ private:
     auto selected() const -> const Row*;
     auto getItem(long item, int col_id) const -> wxString;
     bool isEnabled(const Command& command) const;
+    // what undoes a sale, a gift, etc. is there only if it can be used
+    bool isShown(const Command& command) const;
 
     void updateBottomPanel();
     void showPopupMenu(wxWindow* win, const wxPoint& pos);
     void showReportMenu(wxWindow* win, const wxPoint& pos);
+    void exportExcel();
     void runCommand(const Command& command);
     void onListItemActivated();
     bool deleteSelected();

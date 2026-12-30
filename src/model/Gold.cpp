@@ -182,6 +182,13 @@ double GoldRate::on(const mmDate& date, Metal::ID metal)
     return (it != rate_m.begin()) ? (--it)->second : 0.0;
 }
 
+wxString GoldRate::today_date(Metal::ID metal)
+{
+    const auto& rate_m = metal_rates(metal);
+    auto it = rate_m.upper_bound(mmDate::today().isoDate());
+    return (it != rate_m.begin()) ? (--it)->first : wxString("");
+}
+
 static bool update_all_digital()
 {
     bool ok = true;
@@ -972,6 +979,69 @@ double GoldPiece::paid(const AssetData& asset_d, const Linked& l) const
     if (sum > 0)
         return sum;
     return (m_typed_cost > 0) ? m_typed_cost : std::max(asset_d.m_value, 0.0);
+}
+
+const wxString GoldPiece::status_name(bool with_gift) const
+{
+    wxString name = _t("Available");
+    if (is_given())
+        name = _t("Given");
+    else if (m_is_returned)
+        name = _t("Returned");
+    else if (m_is_melted)
+        name = _t("Melted");
+    else if (is_out())
+        name = _t("Sold");
+    if (with_gift && m_is_gift)
+        name += " (" + _t("Gift") + ")";
+    return name;
+}
+
+// -- JewelleryTotals
+
+void JewelleryTotals::add(const GoldPiece& piece, const GoldPiece::Figures& f)
+{
+    left   += f.left;
+    due    += f.due;
+    melted += f.melted_left;
+    if (piece.is_out())
+        return;
+    items += piece.m_qty;
+    ++entries;
+    cost       += f.full_cost;
+    value      += f.value;
+    gain       += f.gain;
+    diamond_ct += piece.m_diamond_ct;
+    if (piece.purity() <= 0)
+        return;
+    if (piece.m_metal == Metal::GOLD) {
+        karat_m[piece.m_karat] += piece.m_weight;
+        pure_gold += piece.pure_grams();
+    }
+    else
+        metal_a[piece.m_metal] += piece.m_weight;
+}
+
+std::vector<std::pair<wxString, double>> JewelleryTotals::weights() const
+{
+    std::vector<std::pair<wxString, double>> weight_a;
+    auto name = [](double karat) {
+        return wxString::Format(_t("%gKT Weight"), karat);
+    };
+    const std::vector<double> usual_a = { 24.0, 22.0, 18.0, 14.0 };
+    for (double karat : usual_a) {
+        const auto it = karat_m.find(karat);
+        weight_a.push_back({ name(karat), (it != karat_m.end()) ? it->second : 0.0 });
+    }
+    for (const auto& it : karat_m) {
+        if (it.second > 0 && std::find(usual_a.begin(), usual_a.end(), it.first) == usual_a.end())
+            weight_a.push_back({ name(it.first), it.second });
+    }
+    if (metal_a[Metal::SILVER] > 0)
+        weight_a.push_back({ _t("Silver Weight"), metal_a[Metal::SILVER] });
+    if (metal_a[Metal::PLATINUM] > 0)
+        weight_a.push_back({ _t("Platinum Weight"), metal_a[Metal::PLATINUM] });
+    return weight_a;
 }
 
 // -- MetalGrams

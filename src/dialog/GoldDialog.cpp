@@ -1516,6 +1516,11 @@ private:
     wxPanel*      w_give_panel     = nullptr;
     wxComboBox*   w_given_to_combo = nullptr;
     wxComboBox*   w_give_occasion  = nullptr;
+    // the user's own piece that was given to somebody
+    wxPanel*      w_out_panel      = nullptr;
+    wxComboBox*   w_out_to_combo   = nullptr;
+    wxComboBox*   w_out_occasion   = nullptr;
+    mmDatePicker* w_out_date_picker = nullptr;
     // what was paid
     wxPanel*      w_pay_panel      = nullptr;
     wxChoice*     w_gold_choice    = nullptr;
@@ -1595,7 +1600,7 @@ GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
     wxDialog::Create(parent_win, wxID_ANY,
         m_mode == MODE_NEW  ? _t("Add Jewellery") :
-        m_mode == MODE_EDIT ? _t("Edit Jewellery") :
+        m_mode == MODE_EDIT ? (m_piece.is_given() ? _t("Edit Gift") : _t("Edit Jewellery")) :
         m_mode == MODE_GIVE ? _t("Buy a Gift for Someone") :
                               _t("Make Coin or Jewellery")
     );
@@ -1752,7 +1757,9 @@ void GoldPieceDialog::onHow()
     if (how == HOW_GIFT && !m_payment_a.empty())
         message = _t("Nothing is paid for a gift that you received. Remove the payments first.");
     else if (how == HOW_GIVE && m_piece.is_out())
-        message = _t("This item was yours, and it was sold, given, melted or returned. Mark it as owned first.");
+        message = m_piece.m_given
+            ? _t("This item was yours before you gave it. The person and the date are shown below.")
+            : _t("This item was sold, melted or returned. Undo that first.");
     if (!message.empty()) {
         w_how_choice->SetSelection(m_how);
         return warn(this, message);
@@ -2026,6 +2033,21 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         );
     }
 
+    if (m_piece.is_out() && m_piece.m_given) {
+        wxFlexGridSizer* out_grid = add_grid(box.frame, box.sizer, w_out_panel);
+        add_label(w_out_panel, out_grid, _t("Given To"), true);
+        w_out_to_combo = add_combo(w_out_panel, out_grid, m_piece.m_given_to,
+            GoldNames::find_all(GoldNames::PERSONS)
+        );
+        add_label(w_out_panel, out_grid, _t("Occasion"));
+        w_out_occasion = add_combo(w_out_panel, out_grid, m_piece.m_given_occasion,
+            GoldPiece::occasions()
+        );
+        w_out_date_picker = add_date(w_out_panel, out_grid, _t("Date Given"));
+        mmDate out_date = mmDate(m_piece.m_out_date);
+        w_out_date_picker->setValue(out_date.dateTime());
+    }
+
     // the payments, with their buttons
     w_pay_panel = new wxPanel(box.frame, wxID_STATIC);
     box.sizer->Add(w_pay_panel, wxSizerFlags().Expand());
@@ -2121,7 +2143,11 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_gift_occasion = is_gift() ? clean(w_gift_occasion) : wxString("");
     piece.m_gift_gold     = is_gift() ? live(w_gift_gold_text) : 0.0;
     piece.m_gift_value    = is_gift() ? live(w_gift_text) : 0.0;
-    // for a piece of the user that was given away, these stay as they are
+    if (w_out_panel) {
+        piece.m_given_to       = clean(w_out_to_combo);
+        piece.m_given_occasion = clean(w_out_occasion);
+        piece.m_out_date       = mmDate(w_out_date_picker->GetValue()).isoDate();
+    }
     piece.m_to_give = (m_how == HOW_GIVE);
     if (piece.m_to_give) {
         piece.m_given_to       = clean(w_given_to_combo);
@@ -2577,11 +2603,15 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
     GoldPiece piece = typedPiece();
     if (!checkBill(piece))
         return;
-    if (piece.m_to_give && piece.m_given_to.empty())
+    if (piece.is_given() && piece.m_given_to.empty())
         return warn(this, _t("Enter the person who gets this gift."));
 
     const mmDate date = mmDate(w_date_picker->GetValue());
     if (date > mmDate::today() && (m_mode != MODE_EDIT || date != m_asset_d.m_start_date))
+        return warn(this, _t("The date is in the future."));
+    if (w_out_panel && piece.m_out_date != m_piece.m_out_date &&
+        piece.m_out_date > mmDate::today().isoDate()
+    )
         return warn(this, _t("The date is in the future."));
     if (piece.is_out() && date.isoDate() > piece.m_out_date)
         return warn(this, _t("The date is after the item was sold, given, melted or returned."));
@@ -2847,7 +2877,7 @@ private:
     AssetData m_asset_d;
     const GoldPiece m_piece;
     const GoldPiece::Figures m_figures;
-    const bool m_is_edit;       // the shop has a balance for it, or it was given
+    const bool m_is_edit;       // the shop has a balance for it
     bool m_has_shop_balance = false;    // the last choice where the money went
     wxArrayInt64 m_to_id_a;
 
@@ -2889,13 +2919,13 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
     wxDialog::Create(parent_win, wxID_ANY,
         m_piece.m_is_returned ? _t("Edit Return") :
         m_piece.m_is_melted ? _t("Edit Melting") :
-        m_is_edit ? _t("Edit Gift") : _t("Sell, Give, Melt or Return")
+        _t("Sell, Give, Melt or Return")
     );
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
     const Box box = add_box(this, add_box_row(this),
         m_piece.m_is_returned ? _t("Return Details") :
         m_piece.m_is_melted ? _t("Melting Details") :
-        m_is_edit ? _t("Gift Details") : _t("Details")
+        _t("Details")
     );
     wxWindow* panel = box.panel;
     wxFlexGridSizer* grid = box.grid;
@@ -2909,7 +2939,7 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
     w_how_choice->Append(_t("Returned to the Shop"));
     w_how_choice->SetSelection(
         m_piece.m_is_returned ? HOW_RETURNED :
-        m_piece.m_is_melted ? HOW_MELTED : m_is_edit ? HOW_GIVEN : HOW_SOLD
+        m_piece.m_is_melted ? HOW_MELTED : HOW_SOLD
     );
     w_how_choice->Enable(!m_is_edit);
     grid->Add(w_how_choice, g_flagsExpand);
@@ -2927,7 +2957,7 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
     w_whom_label = new wxStaticText(panel, wxID_STATIC, _t("To Whom"));
     grid->Add(w_whom_label, g_flagsH);
     w_whom_combo = add_combo(panel, grid,
-        m_piece.m_is_melted ? m_piece.m_melt_shop : m_piece.m_given_to, wxArrayString()
+        m_piece.m_melt_shop, wxArrayString()
     );
     add_label(panel, grid, _t("Occasion"));
     w_occasion_combo = add_combo(panel, grid, m_piece.m_given_occasion, GoldPiece::occasions());
@@ -3591,7 +3621,14 @@ static bool own_piece_again(wxWindow* win, int64 asset_id)
 {
     if (!is_not_used(win, asset_id))
         return false;
-    if (!confirm(win, _t("The item counts as yours again. If it was sold or returned, the money received is removed from the account.")))
+    const GoldPiece old_piece = GoldPiece::find(asset_id);
+    if (!confirm(win,
+        old_piece.m_given
+        ? _t("The gift is undone. The item is in your jewellery again.") :
+        old_piece.m_is_melted
+        ? _t("This is undone, and the item is yours again. The balance kept by the shop is removed.")
+        : _t("This is undone, and the item is yours again. The money received is removed from the account.")
+    ))
         return false;
     begin_save();
     bool ok = true;
@@ -3636,7 +3673,15 @@ static bool delete_piece(wxWindow* win, int64 asset_id)
     if (!is_not_used(win, asset_id))
         return false;
     if (piece.is_out()) {
-        warn(win, _t("This item was sold, given, melted or returned. Mark it as owned first."));
+        warn(win,
+            piece.m_given
+            ? _t("This item was yours before you gave it, so it cannot be deleted here. First use Take Back into My Jewellery.") :
+            piece.m_is_returned
+            ? _t("This item was returned to the shop. First use Undo Return.") :
+            piece.m_is_melted
+            ? _t("This item was melted. First use Undo Melting.")
+            : _t("This item was sold. First use Undo Sale.")
+        );
         return false;
     }
     // the payments for a gift have no link
@@ -3796,9 +3841,12 @@ bool run_gold_action(wxWindow* win, GoldAction action, int64 id)
             warn(win, _t("This item was bought as a gift for someone. Edit it to change the person."));
             return false;
         }
-        // the details of a melted or given item can be changed
-        if (is_out && !piece.m_is_melted && !piece.m_given) {
-            warn(win, _t("This item was sold or returned already. To change it, mark it as owned first."));
+        // the person and the date are with the other details
+        if (is_out && piece.m_given)
+            return GoldPieceDialog(win, GoldPieceDialog::MODE_EDIT, id).ShowModal() == wxID_OK;
+        // the details of a melted item can be changed
+        if (is_out && !piece.m_is_melted) {
+            warn(win, _t("This item was sold or returned already. To change it, undo that first."));
             return false;
         }
         return GoldPieceOutDialog(win, asset_d).ShowModal() == wxID_OK;

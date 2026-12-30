@@ -78,8 +78,8 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 6, true, _n("Account"),          150, _FL, true,  false },
         { 7, true, _n("Notes"),            250, _FL, true,  true  },
     };
-    // The order is the default order. The last two are hidden at first. Nothing is
-    // expandable: with so many columns, the name would become too narrow.
+    // The date is shown before the name. The last two are hidden at first. Nothing
+    // is expandable: with so many columns, the name would become too narrow.
     static const std::vector<ListColumnInfo> info_jewellery = {
         { 0, true, _n("Icon"),             25,  _FL, false, false },
         { 1, true, _n("Name"),             150, _FL, true,  false },
@@ -109,20 +109,19 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
     static const std::vector<ListColumnInfo> info_gifts = {
         { 0, true, _n("Icon"),             25,  _FL, false, false },
         { 1, true, _n("Date"),             90,  _FL, true,  false },
-        { 2, true, _n("Name"),             180, _FL, true,  true  },
-        { 3, true, _n("Given To"),         120, _FL, true,  true  },
-        { 4, true, _n("Occasion"),         110, _FL, true,  true  },
-        { 5, true, _n("Purity"),           90,  _FR, true,  false },
-        { 6, true, _n("Net Weight"),       90,  _FR, true,  false },
-        { 7, true, _n("How"),              150, _FL, true,  false },
-        { 8, true, _n("Bought For"),       110, _FR, true,  false },
-        { 9, true, _n("Cost of My Item"),  120, _FR, true,  false },
-        { 10, true, _n("Value When Given"), 130, _FR, true, false },
-        { 11, true, _n("Left to Pay"),     100, _FR, true,  false },
-        { 12, true, _n("Shop"),            120, _FL, true,  false },
-        { 13, true, _n("Notes"),           250, _FL, true,  true  },
+        { 2, true, _n("Name"),             170, _FL, true,  true  },
+        { 3, true, _n("Qty"),              40,  _FR, true,  false },
+        { 4, true, _n("Given To"),         110, _FL, true,  true  },
+        { 5, true, _n("Occasion"),         100, _FL, true,  true  },
+        { 6, true, _n("Metal"),            60,  _FL, true,  false },
+        { 7, true, _n("Purity"),           55,  _FR, true,  false },
+        { 8, true, _n("Gross Weight"),     90,  _FR, true,  false },
+        { 9, true, _n("Net Weight"),       85,  _FR, true,  false },
+        { 10, true, _n("How"),             135, _FL, true,  false },
+        { 11, true, _n("Cost"),            100, _FR, true,  false },
+        { 12, true, _n("Shop"),            110, _FL, true,  false },
         // the widths and the order are saved by id: add new columns at the end
-        { 14, true, _n("Qty"),             45,  _FR, true,  false },
+        { 13, true, _n("Notes"),           200, _FL, true,  true  },
     };
     switch (layout) {
     case LAYOUT_PLANS:     return info_plans;
@@ -187,16 +186,17 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     w_returned_attr2(new_returned_attr(*w_attr2)),
     w_gift_attr1(new_gift_attr(*w_attr1)),
     w_gift_attr2(new_gift_attr(*w_attr2)),
+    m_layout(layout),
     w_panel(panel)
 {
     mmImage::themeMetaColour(this, mmImage::COLOR_LISTPANEL);
 
     static const wxString name_a[] = {
         "GOLD", "GOLD_PLANS", "GOLD_DIGITAL", "GOLD_ENTRIES",
-        // The columns were numbered again. With the new name, an earlier order is
-        // not used, and the new one is shown once.
-        "GOLD_JEWELLERY_2",
-        "GOLD_GIFTS"
+        // With a new name, an earlier order is not used, and the new one is
+        // shown once.
+        "GOLD_JEWELLERY_3",
+        "GOLD_GIFTS_2"
     };
     m_setting_name = name_a[layout];
     o_sort_prefix  = m_setting_name;
@@ -204,12 +204,16 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     m_col_id_nr    = ListColumnInfo::getListId(m_col_info_id);
     if (layout == LAYOUT_PLANS)
         m_col_id_nr = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 12, 10 };
-    if (layout == LAYOUT_GIFTS)
-        m_col_id_nr = { 0, 1, 2, 14, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
+    // the date is the first
+    if (layout == LAYOUT_JEWELLERY)
+        m_col_id_nr = {
+            0, 5, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
+        };
     if (layout != LAYOUT_ALL) {
-        // by name; the entries by date, the latest first
-        m_sort_col_id = { 1 };
-        m_sort_asc    = { layout != LAYOUT_ENTRIES && layout != LAYOUT_GIFTS };
+        // by name; if there is a date, the latest first
+        const int date_id = dateColId();
+        m_sort_col_id = { date_id >= 0 ? date_id : 1 };
+        m_sort_asc    = { date_id < 0 };
     }
     const bool is_first = SettingModel::instance().getRaw("LIST_" + m_setting_name, "").empty();
     createColumns();
@@ -222,6 +226,12 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
         }
         savePref();
     }
+}
+
+int GoldList::dateColId() const
+{
+    return (m_layout == LAYOUT_JEWELLERY) ? 5 :
+        (m_layout == LAYOUT_ENTRIES || m_layout == LAYOUT_GIFTS) ? 1 : -1;
 }
 
 int GoldList::getSortIcon(bool asc) const

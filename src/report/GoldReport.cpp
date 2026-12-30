@@ -320,12 +320,9 @@ void GoldReport::addSold(mmHTMLBuilder& hb) const
             continue;
         Row row;
         row.name = asset_d.m_name;
-        row.how  = piece.m_is_returned ? _t("Returned") :
-            piece.m_is_melted ? _t("Melted") : _t("Sold");
+        row.how  = piece.status_name();
         row.qty  = piece.m_qty;
         qty += piece.m_qty;
-        if (piece.m_is_gift)
-            row.how += " (" + _t("Gift") + ")";
         row.date = piece.m_out_date;
         row.shop = piece.m_melt_shop;
         row.f    = piece.figures(asset_d);
@@ -466,23 +463,23 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
 {
     struct Row
     {
-        wxString date, name, occasion, purity;
-        MetalGrams weight;
+        wxString date, name, occasion, metal, purity, shop, notes;
+        MetalGrams gross, net;
         int    qty = 1;
         bool   is_own = false;  // it was the user's own jewellery
-        double cost = 0.0, value = 0.0, due = 0.0;
+        double cost = 0.0;
     };
     struct Person
     {
         wxString name;
         std::vector<Row> row_a;
         int    count = 0, qty = 0;
-        MetalGrams weight;
-        double bought = 0.0, cost = 0.0, value = 0.0, due = 0.0;
+        MetalGrams gross, net;
+        double cost = 0.0, left = 0.0;
     };
     std::vector<Person> person_a;
     Person total;
-    int no_value = 0;
+    int no_cost = 0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
         if (!piece.is_given())
@@ -490,26 +487,28 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
         const GoldPiece::Figures f = piece.figures(asset_d);
         Row row;
         row.is_own   = !piece.m_to_give;
-        row.date     = row.is_own ? piece.m_out_date : asset_d.m_start_date.isoDate();
+        row.date     = piece.given_date(asset_d);
         row.name     = asset_d.m_name;
         row.occasion = piece.m_given_occasion;
-        row.purity   = piece.purity_name();
-        row.weight.add(piece, piece.m_weight);
-        row.cost     = f.cost;
-        row.value    = row.is_own ? f.value : 0.0;
-        row.due      = f.left;
+        row.metal    = piece.metal_name();
+        row.purity   = (piece.purity() > 0) ? piece.purity_text() : wxString("");
+        row.shop     = piece.m_shop;
+        row.notes    = asset_d.m_notes;
+        row.gross.add(piece, std::max(piece.m_gross, 0.0));
+        row.net.add(piece, piece.m_weight);
+        row.cost     = f.full_cost;
         row.qty      = piece.m_qty;
-        if (row.is_own && row.value <= 0)
-            ++no_value;
+        if (row.cost <= 0)
+            ++no_cost;
         Person& person = find_group(person_a, piece.m_given_to);
         person.row_a.push_back(row);
         for (Person* sum_n : { &person, &total }) {
             ++sum_n->count;
             sum_n->qty += row.qty;
-            sum_n->weight.add(row.weight);
-            (row.is_own ? sum_n->cost : sum_n->bought) += row.cost;
-            sum_n->value  += row.value;
-            sum_n->due    += row.due;
+            sum_n->gross.add(row.gross);
+            sum_n->net.add(row.net);
+            sum_n->cost += row.cost;
+            sum_n->left += f.left;
         }
     }
     // those without a name are the last
@@ -520,17 +519,27 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
     });
 
     auto total_cells = [](const Person& sum) {
+        // the columns after the name
         return std::vector<wxString>{
-            wxString::Format("%d", sum.qty), sum.weight.text("<br>"), money(sum.bought), money(sum.cost), money(sum.value), money(sum.due)
+            wxString::Format("%d", sum.qty), "", "", "",
+            sum.gross.text("<br>"), sum.net.text("<br>"), "", money(sum.cost), "", ""
         };
     };
-    const int cols = 11;
     hb.addDivContainer("shadow");
     hb.startTable();
-    add_header(hb, {
-        _t("Date"), _t("Name"), _t("Occasion"), _t("How"), _t("Purity"), _t("Items"), _t("Net Weight"),
-        _t("Bought For"), _t("Cost of My Item"), _t("Value When Given"), _t("Left to Pay")
-    }, 5);
+    const std::vector<std::pair<wxString, bool>> column_a = {   // name, is a number
+        { _t("Date"), false }, { _t("Name"), false }, { _t("Items"), true },
+        { _t("Occasion"), false }, { _t("Metal"), false }, { _t("Purity"), false },
+        { _t("Gross Weight"), true }, { _t("Net Weight"), true }, { _t("How"), false },
+        { _t("Cost"), true }, { _t("Shop"), false }, { _t("Notes"), false }
+    };
+    const int cols = static_cast<int>(column_a.size());
+    hb.startThead();
+    hb.startTableRow();
+    for (const auto& column : column_a)
+        hb.addTableHeaderCell(column.first, column.second ? "text-right" : "text-left");
+    hb.endTableRow();
+    hb.endThead();
     for (Person& person : person_a) {
         std::stable_sort(person.row_a.begin(), person.row_a.end(), [](const Row& x, const Row& y) {
             return x.date < y.date;
@@ -548,15 +557,16 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
             hb.startTableRow();
             hb.addTableCellDate(row.date);
             hb.addTableCell(HTMLEncode(row.name));
-            hb.addTableCell(HTMLEncode(row.occasion));
-            hb.addTableCell(row.is_own ? _t("From My Jewellery") : _t("Bought as a Gift"));
-            hb.addTableCell(row.purity);
             add_count(hb, row.qty);
-            add_grams(hb, row.weight);
-            add_money(hb, row.cost, !row.is_own);
-            add_money(hb, row.cost, row.is_own);
-            add_money(hb, row.value, row.value > 0);
-            add_money(hb, row.due, row.due > 0);
+            hb.addTableCell(HTMLEncode(row.occasion));
+            hb.addTableCell(row.metal);
+            hb.addTableCell(row.purity);
+            add_grams(hb, row.gross);
+            add_grams(hb, row.net);
+            hb.addTableCell(row.is_own ? _t("From My Jewellery") : _t("Bought as a Gift"));
+            add_money(hb, row.cost, row.cost > 0);
+            hb.addTableCell(HTMLEncode(row.shop));
+            hb.addTableCell(HTMLEncode(row.notes));
             hb.endTableRow();
         }
         hb.addTotalRow(wxString::Format(
@@ -570,12 +580,12 @@ void GoldReport::addGifts(mmHTMLBuilder& hb) const
     );
     hb.endTfoot();
     hb.endTable();
-    add_note(hb, _t("What was bought as a gift is an expense. An item from your own jewellery shows what it cost you, and what it was worth on the day it was given. A gift that you received and gave to someone cost you nothing."));
-    if (no_value > 0)
+    add_note(hb, _t("The cost is what was paid, or the bill. For a gift that you received and gave to someone, it is the value on the day you received it. Only what you bought as a gift is an expense."));
+    if (total.left > 0)
+        add_note(hb, _t("Left to Pay") + ": " + money(total.left));
+    if (no_cost > 0)
         add_note(hb, wxString::Format(wxPLURAL(
-            "%d entry has no value when given, because there is no rate of its metal until that date, or it has no weight.",
-            "%d entries have no value when given, because there is no rate of their metal until that date, or they have no weight.",
-            no_value), no_value
+            "%d entry has no cost.", "%d entries have no cost.", no_cost), no_cost
         ));
     hb.endDiv();
 }

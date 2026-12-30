@@ -60,6 +60,7 @@ private:
     // gifts that were received
     wxSharedPtr<wxListItemAttr> w_gift_attr1, w_gift_attr2;
 
+    const LAYOUT m_layout;
     GoldPanel* w_panel = nullptr;
 
 public:
@@ -67,6 +68,8 @@ public:
 
 private:
     static auto layout_info(LAYOUT layout) -> const std::vector<ListColumnInfo>&;
+    // the column with the date, or -1
+    int dateColId() const;
 
     // override ListBase
     virtual void onColClick(wxListEvent& event) override;

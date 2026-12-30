@@ -72,6 +72,8 @@ struct GoldRate
     static double today(Metal::ID metal = Metal::GOLD) {
         return on(mmDate::today(), metal);
     }
+    // the date of that rate, YYYY-MM-DD; empty if there is none
+    static auto today_date(Metal::ID metal) -> wxString;
     static bool save(const mmDate& date, double rate, Metal::ID metal);
     static bool remove(int64 history_id);
     // the symbol of one of the metals
@@ -255,6 +257,12 @@ struct GoldPiece
     bool is_given() const { return m_to_give || (is_out() && m_given); }
     bool save() const;
     static bool remove(int64 asset_id);
+    // "Available", "Sold", "Given", etc.; with "(Gift)" if it was received as a gift
+    auto status_name(bool with_gift = true) const -> const wxString;
+    // the day it was given, YYYY-MM-DD; what was bought as a gift, on that day
+    auto given_date(const AssetData& asset_d) const -> const wxString {
+        return m_to_give ? asset_d.m_start_date.isoDate() : m_out_date;
+    }
 
     auto bill() const -> Bill;
     // in karat or in parts per 1000, see Metal; 0 if it is not of a metal
@@ -348,6 +356,31 @@ struct MetalGrams
     bool is_gold() const;
     // e.g., "5.000 g" if there is only gold, or else "Gold 5.000 g, Silver 20.000 g"
     auto text(const wxString& separator = ", ") const -> wxString;
+};
+
+// The figures of the jewellery page. What was given to others is not a part.
+struct JewelleryTotals
+{
+    // of what is owned now
+    int    items      = 0;      // an entry can have several items
+    int    entries    = 0;
+    double cost       = 0.0;
+    double value      = 0.0;
+    double gain       = 0.0;
+    double diamond_ct = 0.0;
+    double pure_gold  = 0.0;
+    std::map<double, double> karat_m;           // net weight of gold
+    double metal_a[Metal::COUNT] = {};          // net weight of the other metals
+    // also of what is not owned any more
+    double left       = 0.0;    // still to be paid
+    double due        = 0.0;    // the part of it that is taken off the total worth
+    double melted     = 0.0;    // still owed by shops
+
+    void add(const GoldPiece& piece, const GoldPiece::Figures& f);
+    // what counts in all totals of the application
+    double worth() const { return value + melted - due; }
+    // The weights with their names. 24, 22, 18 and 14 karat are always there.
+    auto weights() const -> std::vector<std::pair<wxString, double>>;
 };
 
 // The names of jewellery types, shops and persons: those that were entered, and

@@ -22,6 +22,14 @@
 #include <cmath>
 #include <map>
 
+#include <wx/bmpbndl.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
+#include <wx/image.h>
+#include <wx/msgdlg.h>
+#include <wx/utils.h>
+#include <wx/wrapsizer.h>
+
 #include "base/_constants.h"
 #include "util/_util.h"
 #include "util/mmImage.h"
@@ -29,6 +37,7 @@
 #include "app/mmFrame.h"
 #include "model/Gold.h"
 #include "model/GoldPlan.h"
+#include "report/GoldExport.h"
 #include "report/GoldReport.h"
 
 static const double s_cent = 0.005;
@@ -59,6 +68,64 @@ static double date_number(const mmDate& date)
     double number = 0.0;
     digits.ToCDouble(&number);
     return number;
+}
+
+// A picture of the theme, a little smaller, in the middle of its usual place. The
+// size of the place does not change, and so the rows are as high as elsewhere.
+class SmallerImage : public wxBitmapBundleImpl
+{
+private:
+    const wxBitmapBundle m_bundle;
+
+public:
+    explicit SmallerImage(const wxBitmapBundle& bundle) : m_bundle(bundle) {}
+
+    virtual wxSize GetDefaultSize() const override { return m_bundle.GetDefaultSize(); }
+    virtual wxSize GetPreferredBitmapSizeAtScale(double scale) const override {
+        return m_bundle.GetPreferredBitmapSizeAtScale(scale);
+    }
+    virtual wxBitmap GetBitmap(const wxSize& size) override;
+};
+
+wxBitmap SmallerImage::GetBitmap(const wxSize& size)
+{
+    // an even space on both sides
+    auto small_size = [](int full) {
+        const int space = static_cast<int>(std::lround(full * 0.125));
+        return std::max(full - 2 * space, 1);
+    };
+    const wxSize inner(small_size(size.x), small_size(size.y));
+    wxImage image = m_bundle.GetBitmap(inner).ConvertToImage();
+    if (!image.IsOk())
+        return m_bundle.GetBitmap(size);
+    if (!image.HasAlpha())
+        image.InitAlpha();
+
+    wxImage canvas(size);
+    canvas.InitAlpha();
+    const int left = (size.x - image.GetWidth()) / 2;
+    const int top  = (size.y - image.GetHeight()) / 2;
+    for (int y = 0; y < size.y; ++y) {
+        for (int x = 0; x < size.x; ++x) {
+            const int from_x = x - left, from_y = y - top;
+            if (from_x < 0 || from_y < 0 ||
+                from_x >= image.GetWidth() || from_y >= image.GetHeight()
+            ) {
+                canvas.SetAlpha(x, y, wxIMAGE_ALPHA_TRANSPARENT);
+                continue;
+            }
+            canvas.SetRGB(x, y, image.GetRed(from_x, from_y),
+                image.GetGreen(from_x, from_y), image.GetBlue(from_x, from_y)
+            );
+            canvas.SetAlpha(x, y, image.GetAlpha(from_x, from_y));
+        }
+    }
+    return wxBitmap(canvas);
+}
+
+static wxBitmapBundle smaller_image(int ref)
+{
+    return wxBitmapBundle::FromImpl(new SmallerImage(mmImage::bitmapBundle(ref)));
 }
 
 const wxString GoldPanel::page_name(int64 page)
@@ -110,6 +177,11 @@ void GoldPanel::createCommands()
         _t("Re&ports"), _t("Summary by type or purity, sold, melted and returned items, making charges and tax, gifts given"),
         _tu("Re&ports…")
     };
+    const Command to_excel = { Command::KIND_EXPORT, GoldAction::RATE,
+        _tu("E&xport to Excel…"),
+        _t("Save the jewellery, the gifts given, the payments and a summary in an Excel file"),
+        _tu("E&xport to Excel…")
+    };
 
     switch (page_layout(m_page)) {
     case GoldList::LAYOUT_ALL:
@@ -148,12 +220,14 @@ void GoldPanel::createCommands()
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
             { action, GoldAction::PIECE_OUT, _t("&Sell, Give, Melt or Return"),
                 _t("Sell the selected item, give it away, give it to a shop to be melted, or return it"), _tu("&Sell, Give, Melt or Return…") },
-            { action, GoldAction::PIECE_OWNED, _t("Mark as &Owned"),
-                _t("Undo a sale, a gift, a melting or a return"), _t("Mark as &Owned") },
             { action, GoldAction::PIECE_DELETE, _t("&Delete "), _t("Delete Jewellery"), _tu("&Delete Jewellery…") },
             { action, GoldAction::LISTS, _t("Manage &Lists"),
                 _t("Add, rename or delete jewellery types, shops and persons"), _tu("Manage &Lists…") },
             reports,
+            to_excel,
+            // it is the last, so that the others do not move when it is shown
+            { action, GoldAction::PIECE_OWNED, _t("Undo Sale"),
+                _t("The selected item counts as yours again"), _tu("Undo Sale…") },
         };
         break;
     case GoldList::LAYOUT_GIFTS:
@@ -162,14 +236,15 @@ void GoldPanel::createCommands()
             { action, GoldAction::PIECE_GIVE, _t("&New "),
                 _t("Buy jewellery or a coin as a gift for someone"), _tu("&New Gift…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "),
-                _t("Edit the item, its bill and its payments"), _tu("&Edit Item…") },
-            { action, GoldAction::PIECE_OUT, _t("Edit &Gift"),
-                _t("Change the person, the occasion or the date of a gift from your own jewellery"), _tu("Edit &Gift…") },
-            { action, GoldAction::PIECE_OWNED, _t("Mark as &Owned"),
-                _t("Undo a gift from your own jewellery"), _t("Mark as &Owned") },
+                _t("Edit the item, the person, the occasion, the bill and the payments"), _tu("&Edit Gift…") },
             { action, GoldAction::PIECE_DELETE, _t("&Delete "),
                 _t("Delete a gift that was bought, with its payments"), _tu("&Delete Gift…") },
             reports,
+            to_excel,
+            // it is the last, so that the others do not move when it is shown
+            { action, GoldAction::PIECE_OWNED, _t("Take Back into My Jewellery"),
+                _t("Undo this gift. The item was yours before, and it counts as yours again."),
+                _tu("&Take Back into My Jewellery…") },
         };
         break;
     default: {
@@ -238,10 +313,10 @@ void GoldPanel::createControls()
 
     // in the order of GoldList::ICON
     wxVector<wxBitmapBundle> images;
-    images.push_back(mmImage::bitmapBundle(mmImage::png::TERM_NORMAL));
-    images.push_back(mmImage::bitmapBundle(mmImage::png::ACC_COINS));
-    images.push_back(mmImage::bitmapBundle(mmImage::png::JEWELLERY));
-    images.push_back(mmImage::bitmapBundle(mmImage::png::ACCOUNT_CLOSED));
+    images.push_back(smaller_image(mmImage::png::TERM_NORMAL));
+    images.push_back(smaller_image(mmImage::png::ACC_COINS));
+    images.push_back(smaller_image(mmImage::png::JEWELLERY));
+    images.push_back(smaller_image(mmImage::png::ACCOUNT_CLOSED));
     images.push_back(mmImage::bitmapBundle(mmImage::png::UPARROW));
     images.push_back(mmImage::bitmapBundle(mmImage::png::DOWNARROW));
     w_list->SetSmallImages(images);
@@ -258,7 +333,8 @@ void GoldPanel::createControls()
 
     wxBoxSizer* bottom_sizer = new wxBoxSizer(wxVERTICAL);
     w_bottom->SetSizer(bottom_sizer);
-    wxBoxSizer* button_sizer = new wxBoxSizer(wxHORIZONTAL);
+    // on a narrow window, the buttons go on two lines
+    wxWrapSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
     bottom_sizer->Add(button_sizer, wxSizerFlags(g_flagsExpandBorder1).Proportion(0));
 
     for (size_t i = 0; i < m_command_a.size(); ++i) {
@@ -685,14 +761,7 @@ static wxString header_grams(double value)
 
 void GoldPanel::loadJewellery()
 {
-    // of what is owned now
-    int items = 0, entries = 0;
-    double total_cost = 0.0, total_value = 0.0, total_gain = 0.0;
-    double diamond_ct = 0.0, pure_gold = 0.0;
-    std::map<double, double> karat_m = { { 24, 0.0 }, { 22, 0.0 }, { 18, 0.0 }, { 14, 0.0 } };
-    double metal_a[Metal::COUNT] = {};
-    // of the whole list
-    double total_left = 0.0, total_due = 0.0, total_melted = 0.0;
+    JewelleryTotals t;
     const mmDate today = mmDate::today();
     // blank if it is not known, or there is none
     auto cell = [](bool is_shown, double amount) -> Cell {
@@ -711,11 +780,9 @@ void GoldPanel::loadJewellery()
         const double gross = (piece.m_gross > 0) ? piece.m_gross : 0.0;
         const wxString gain_percent = f.has_gain ? percent(f.gain, f.base) : wxString("");
 
-        wxString status = _t("Available");
+        wxString status = piece.status_name(false);
         if (piece.is_out())
-            status = (piece.m_is_returned ? _t("Returned") :
-                piece.m_is_melted ? _t("Melted") : _t("Sold")
-            ) + " " + show_date(mmDate(piece.m_out_date));
+            status += " " + show_date(mmDate(piece.m_out_date));
         if (piece.m_is_gift)
             status += " (" + _t("Gift") + ")";
 
@@ -743,118 +810,87 @@ void GoldPanel::loadJewellery()
         row.is_gift     = piece.m_is_gift;
         row.is_returned = piece.m_is_returned;
         m_row_a.push_back(row);
-
-        total_left   += f.left;
-        total_due    += f.due;
-        total_melted += f.melted_left;
-        if (piece.is_out())
-            continue;
-        items += piece.m_qty;
-        ++entries;
-        total_cost  += f.full_cost;
-        total_value += f.value;
-        total_gain  += f.gain;
-        diamond_ct  += piece.m_diamond_ct;
-        if (piece.purity() <= 0)
-            continue;
-        if (piece.m_metal == Metal::GOLD) {
-            karat_m[piece.m_karat] += piece.m_weight;
-            pure_gold += piece.pure_grams();
-        }
-        else
-            metal_a[piece.m_metal] += piece.m_weight;
+        t.add(piece, f);
     }
 
-    const wxString gain_percent = percent(total_gain, total_cost);
+    const wxString gain_percent = percent(t.gain, t.cost);
     std::vector<GoldTotals::Item> item_a = {
-        { _t("Total Items"), items_text(items, entries) },
-        { _t("Total Cost"), money(total_cost) },
-        { _t("Current Value"), money(total_value) },
-        { _t("Profit/Loss"), money(total_gain) +
+        { _t("Total Items"), items_text(t.items, t.entries) },
+        { _t("Total Cost"), money(t.cost) },
+        { _t("Current Value"), money(t.value) },
+        { _t("Profit/Loss"), money(t.gain) +
             (gain_percent.empty() ? wxString("") : wxString(" (" + gain_percent + ")")) }
     };
-    auto add_karat = [&item_a, &karat_m](double karat) {
-        item_a.push_back({
-            wxString::Format(_t("%gKT Weight"), karat), header_grams(karat_m[karat])
-        });
-    };
-    for (double karat : { 24.0, 22.0, 18.0, 14.0 })
-        add_karat(karat);
-    item_a.push_back({ _t("Total Diamond Ct"),
-        CurrencyModel::instance().toString(diamond_ct, nullptr, 3)
-    });
-    item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(pure_gold) });
-    // these only if there is something to show
-    for (const auto& it : std::map<double, double>(karat_m)) {
-        if (it.first != 24 && it.first != 22 && it.first != 18 && it.first != 14 && it.second > 0)
-            add_karat(it.first);
+    // the first four are always there, the others only if there is something to show
+    const auto weight_a = t.weights();
+    for (size_t i = 0; i < weight_a.size(); ++i) {
+        if (i == 4) {
+            item_a.push_back({ _t("Total Diamond Ct"),
+                CurrencyModel::instance().toString(t.diamond_ct, nullptr, 3)
+            });
+            item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(t.pure_gold) });
+        }
+        item_a.push_back({ weight_a[i].first, header_grams(weight_a[i].second) });
     }
-    if (metal_a[Metal::SILVER] > 0)
-        item_a.push_back({ _t("Silver Weight"), header_grams(metal_a[Metal::SILVER]) });
-    if (metal_a[Metal::PLATINUM] > 0)
-        item_a.push_back({ _t("Platinum Weight"), header_grams(metal_a[Metal::PLATINUM]) });
-    if (total_left > 0)
-        item_a.push_back({ _t("Left to Pay"), money(total_left) });
-    if (total_melted > 0)
-        item_a.push_back({ _t("Melted/Returned Balance"), money(total_melted) });
+    if (weight_a.size() <= 4) {
+        item_a.push_back({ _t("Total Diamond Ct"),
+            CurrencyModel::instance().toString(t.diamond_ct, nullptr, 3)
+        });
+        item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(t.pure_gold) });
+    }
+    if (t.left > 0)
+        item_a.push_back({ _t("Left to Pay"), money(t.left) });
+    if (t.melted > 0)
+        item_a.push_back({ _t("Melted/Returned Balance"), money(t.melted) });
     m_totals->show(item_a);
 
-    if (total_left <= 0 && total_melted <= 0)
+    if (t.left <= 0 && t.melted <= 0)
         return;
     // how the current value becomes the value in all other totals
     m_worth_text = wxString::Format(
         _t("Counted in your total worth: %s = %s current value + %s balance kept by shops - %s left to pay."),
-        money(total_value + total_melted - total_due),
-        money(total_value), money(total_melted), money(total_due)
+        money(t.worth()), money(t.value), money(t.melted), money(t.due)
     );
-    if (total_left - total_due >= s_cent)
+    if (t.left - t.due >= s_cent)
         m_worth_text += " " + wxString::Format(
             _t("%s more is left to pay, but it is not taken off, because Pay the Rest Later is not ticked."),
-            money(total_left - total_due)
+            money(t.left - t.due)
         );
 }
 
 // What was bought for others, and what was given from the user's own jewellery.
 void GoldPanel::loadGifts()
 {
-    struct Person { int count = 0; double bought = 0.0; double value = 0.0; };
+    struct Person { int count = 0; double cost = 0.0; };
     std::map<wxString, Person> person_m;
     std::vector<wxString> person_a;
     int total_qty = 0;
-    double total_left = 0.0;
-    double total_bought = 0.0, total_cost = 0.0, total_value = 0.0, total_due = 0.0;
+    double total_cost = 0.0, total_left = 0.0, total_due = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
         if (!piece.is_given())
             continue;
         const GoldPiece::Figures f = piece.figures(asset_d);
         const bool is_own = !piece.m_to_give;
-        const mmDate date = is_own ? mmDate(piece.m_out_date) : asset_d.m_start_date;
-        const double bought = is_own ? 0.0 : f.cost;
-        const double cost   = is_own ? f.cost : 0.0;
-        const double value  = is_own ? f.value : 0.0;
-        // blank if it is of the other kind, or unknown
-        auto cell = [](bool is_shown, double amount) -> Cell {
-            return { is_shown ? money(amount) : wxString(""), amount };
-        };
+        const mmDate date = mmDate(piece.given_date(asset_d));
+        const double gross = (piece.m_gross > 0) ? piece.m_gross : 0.0;
         m_row_a.push_back({ asset_d.m_id, GoldList::ICON_JEWELLERY, false, {
             { show_date(date), date_number(date) }, { asset_d.m_name },
+            { wxString::Format("%d", piece.m_qty), static_cast<double>(piece.m_qty) },
             { piece.m_given_to }, { piece.m_given_occasion },
-            { piece.purity_name(), piece.purity_order() },
-            { piece.m_weight > 0 ? grams(piece.m_weight) : wxString(""), piece.m_weight },
+            { piece.metal_name(), static_cast<double>(piece.m_metal) },
+            { piece.purity() > 0 ? piece.purity_text() : wxString(""), piece.purity_order() },
+            { grams(gross), gross }, { grams(piece.m_weight), piece.m_weight },
             { is_own ? _t("From My Jewellery") : _t("Bought as a Gift") },
-            cell(!is_own, bought), cell(is_own, cost), cell(value > 0, value),
-            cell(f.left > 0, f.left), { piece.m_shop }, { asset_d.m_notes },
-            { wxString::Format("%d", piece.m_qty), static_cast<double>(piece.m_qty) }
+            // for what was received as a gift, its value on that day
+            { f.full_cost > 0 ? money(f.full_cost) : wxString(""), f.full_cost },
+            { piece.m_shop }, { asset_d.m_notes }
         }, jewellery_info(asset_d, piece, f), false, false, false, is_own });
         person_a.push_back(piece.m_given_to);
         Person& person = person_m[piece.m_given_to.Lower()];
         ++person.count;
-        person.bought += bought;
-        person.value  += value;
-        total_bought += bought;
-        total_cost   += cost;
-        total_value  += value;
+        person.cost  += f.full_cost;
+        total_cost   += f.full_cost;
         total_due    += f.due;
         total_left   += f.left;
         total_qty    += piece.m_qty;
@@ -867,17 +903,13 @@ void GoldPanel::loadGifts()
         wxString text = wxString::Format(
             wxPLURAL("%d gift to %s", "%d gifts to %s", person.count), person.count, name
         );
-        if (person.bought > 0)
-            text += ", " + _t("Bought For") + " " + money(person.bought);
-        if (person.value > 0)
-            text += ", " + _t("Value of My Items When Given") + " " + money(person.value);
+        if (person.cost > 0)
+            text += ", " + _t("Total Cost") + " " + money(person.cost);
         m_row_a[i].info = text + (m_row_a[i].info.empty() ? "" : "\n") + m_row_a[i].info;
     }
     std::vector<GoldTotals::Item> item_a = {
         { _t("Total Items"), items_text(total_qty, static_cast<int>(m_row_a.size())) },
-        { _t("Bought for Others"), money(total_bought) },
-        { _t("Cost of My Items Given"), money(total_cost) },
-        { _t("Their Value When Given"), money(total_value) }
+        { _t("Total Cost"), money(total_cost) }
     };
     if (total_left > 0)
         item_a.push_back({ _t("Left to Pay"), left_text(total_left, total_due) });
@@ -889,13 +921,18 @@ void GoldPanel::sortList()
     if (w_list->m_sort_col_id.empty())
         return;
     const int col = w_list->getSortColId() - 1;
-    auto is_less = [col](const Row& x, const Row& y) {
+    // of the same day, what was added last is the latest
+    const bool is_by_id = (m_page == PAGE_JEWELLERY || m_page == PAGE_GIFTS) &&
+        w_list->getSortColId() == w_list->dateColId();
+    auto is_less = [col, is_by_id](const Row& x, const Row& y) {
         if (col < 0 || col >= static_cast<int>(std::min(x.cell_a.size(), y.cell_a.size())))
             return false;
         const Cell& a = x.cell_a[col];
         const Cell& b = y.cell_a[col];
         if (a.number != b.number)
             return a.number < b.number;
+        if (is_by_id)
+            return x.id < y.id;
         return a.text.CmpNoCase(b.text) < 0;
     };
     std::stable_sort(m_row_a.begin(), m_row_a.end(), is_less);
@@ -939,16 +976,12 @@ bool GoldPanel::isEnabled(const Command& command) const
     const Row* row_n = selected();
     if (command.kind == Command::KIND_OPEN)
         return row_n != nullptr;
-    if (command.kind == Command::KIND_REPORTS)
+    if (command.kind == Command::KIND_REPORTS || command.kind == Command::KIND_EXPORT)
         return true;
 
-    // a gift that was given from the user's own jewellery, or was bought
-    if (m_page == PAGE_GIFTS) {
-        if (command.action == GoldAction::PIECE_OUT || command.action == GoldAction::PIECE_OWNED)
-            return row_n && row_n->is_given;
-        if (command.action == GoldAction::PIECE_DELETE)
-            return row_n && !row_n->is_given;
-    }
+    // only a gift from the user's own jewellery can be taken back
+    if (m_page == PAGE_GIFTS && command.action == GoldAction::PIECE_OWNED)
+        return row_n && row_n->is_given;
 
     switch (command.action) {
     case GoldAction::PLAN_EDIT:
@@ -975,6 +1008,12 @@ bool GoldPanel::isEnabled(const Command& command) const
     }
 }
 
+bool GoldPanel::isShown(const Command& command) const
+{
+    return command.kind != Command::KIND_ACTION ||
+        command.action != GoldAction::PIECE_OWNED || isEnabled(command);
+}
+
 void GoldPanel::updateBottomPanel()
 {
     if (!w_info)
@@ -982,6 +1021,16 @@ void GoldPanel::updateBottomPanel()
     const Row* row_n = selected();
     for (Command& command : m_command_a) {
         command.btn->Enable(isEnabled(command));
+        command.btn->Show(isShown(command));
+        if (command.kind == Command::KIND_ACTION && command.action == GoldAction::PIECE_OWNED &&
+            m_page == PAGE_JEWELLERY && isShown(command)
+        ) {
+            command.menu = row_n->is_returned ? _tu("Undo Return…") :
+                row_n->is_melted ? _tu("Undo Melting…") : _tu("Undo Sale…");
+            set_button_label(command.btn, row_n->is_returned ? _t("Undo Return") :
+                row_n->is_melted ? _t("Undo Melting") : _t("Undo Sale")
+            );
+        }
         if (command.action == GoldAction::PLAN_GAIN && command.kind == Command::KIND_ACTION) {
             const bool has_gain = row_n && row_n->has_gain;
             command.menu = has_gain ? _tu("Edit &Gain or Loss…") : _tu("Add &Gain or Loss…");
@@ -1023,6 +1072,8 @@ void GoldPanel::showPopupMenu(wxWindow* win, const wxPoint& pos)
     wxMenu menu;
     for (size_t i = 0; i < m_command_a.size(); ++i) {
         const Command& command = m_command_a[i];
+        if (!isShown(command))
+            continue;
         if (i > 0 && (
             command.action == GoldAction::PIECE_DELETE ||
             command.action == GoldAction::DIGITAL_DELETE
@@ -1053,6 +1104,9 @@ void GoldPanel::runCommand(const Command& command)
         return;
     }
 
+    if (command.kind == Command::KIND_EXPORT)
+        return exportExcel();
+
     const Row* row_n = selected();
     int64 id = row_n ? row_n->id : int64(-1);
     if (m_page > 0 && command.action != GoldAction::DIGITAL_DELETE)
@@ -1060,6 +1114,45 @@ void GoldPanel::runCommand(const Command& command)
     if (m_page == PAGE_ALL)
         id = -1;
     w_frame->runGoldAction(command.action, id);
+}
+
+void GoldPanel::exportExcel()
+{
+    const wxString title = _t("Export to Excel");
+    wxFileDialog dlg(this, title, "",
+        _t("Jewellery") + " " + mmDate::today().isoDate() + ".xlsx",
+        _t("Excel Workbook") + " (*.xlsx)|*.xlsx",
+        wxFD_SAVE | wxFD_OVERWRITE_PROMPT
+    );
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+    wxString path = dlg.GetPath();
+    if (!path.Lower().EndsWith(".xlsx")) {
+        // the dialog has not asked for this name
+        path += ".xlsx";
+        if (wxFileName::FileExists(path) && wxMessageBox(
+            wxString::Format(_t("The file \"%s\" exists. Do you want to replace it?"), path),
+            title, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this
+        ) != wxYES)
+            return;
+    }
+
+    bool ok = false;
+    {
+        wxBusyCursor busy;
+        ok = GoldExport::save(path);
+    }
+    if (!ok) {
+        wxMessageBox(wxString::Format(
+            _t("The file \"%s\" could not be saved. If it is open in Excel, close it and try again. Otherwise choose another folder."),
+            path
+        ), title, wxOK | wxICON_WARNING, this);
+        return;
+    }
+    if (wxMessageBox(_t("The file was saved. Do you want to open it now?"),
+        title, wxYES_NO | wxICON_QUESTION, this
+    ) == wxYES)
+        wxLaunchDefaultApplication(path);
 }
 
 void GoldPanel::showReportMenu(wxWindow* win, const wxPoint& pos)
