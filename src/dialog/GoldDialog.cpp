@@ -1227,7 +1227,7 @@ wxString GoldPayment::source_name() const
         return AccountModel::instance().get_id_name(source_id);
     const AssetData* asset_n = AssetModel::instance().get_idN_data_n(source_id);
     return (asset_n ? asset_n->m_name : wxString("?")) + " (" +
-        (GoldPiece::find(source_id).m_is_returned ? _t("Returned") : _t("Melted")) + ")";
+        GoldPiece::find(source_id).status_name(false) + ")";
 }
 
 // Something that can pay, with the most that it can give.
@@ -1292,7 +1292,7 @@ GoldPaymentDialog::GoldPaymentDialog(
     add_label(panel, grid, _t("Paid With"));
     w_kind_choice = new wxChoice(panel, wxID_ANY);
     const wxString kind_name_a[] = {
-        _t("Account"), _t("Gold Savings Plan"), _t("Melted or Returned Jewellery")
+        _t("Account"), _t("Gold Savings Plan"), _t("Exchanged, Melted or Returned Jewellery")
     };
     for (GoldPayment::KIND a_kind : {
         GoldPayment::ACCOUNT, GoldPayment::PLAN, GoldPayment::MELTED
@@ -1426,7 +1426,7 @@ void GoldPaymentDialog::onOk(wxCommandEvent& WXUNUSED(event))
             ));
         if (amount > a_source_n->available + s_cent)
             return warn(this, wxString::Format(
-                _t("Only %s is left of this melted or returned jewellery."),
+                _t("Only %s is left of the value of this jewellery."),
                 CurrencyModel::instance().toCurrency(a_source_n->available)
             ));
     }
@@ -1765,7 +1765,7 @@ void GoldPieceDialog::onHow()
     else if (how == HOW_GIVE && m_piece.is_out())
         message = m_piece.m_given
             ? _t("This item was yours before you gave it. The person and the date are shown below.")
-            : _t("This item was sold, melted or returned. Undo that first.");
+            : _t("This item was sold, exchanged, melted or returned. Undo that first.");
     if (!message.empty()) {
         w_how_choice->SetSelection(m_how);
         return warn(this, message);
@@ -1876,12 +1876,12 @@ void GoldPieceDialog::createPieceBox(wxSizer* row_sizer)
     );
     grid->Add(metal_sizer, g_flagsExpand);
 
-    add_label(panel, grid, _t("Net Weight (Grams)"), true);
-    w_weight_text = add_grams(panel, grid, m_piece.m_weight);
-    mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. The value today is worked out from it."));
     add_label(panel, grid, _t("Gross Weight (Grams)"));
     w_gross_text = add_grams(panel, grid, m_piece.m_gross);
     mmToolTip(w_gross_text, _t("The whole piece, with its stones"));
+    add_label(panel, grid, _t("Net Weight (Grams)"), true);
+    w_weight_text = add_grams(panel, grid, m_piece.m_weight);
+    mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. The value today is worked out from it."));
 
     add_label(panel, grid, _t("Diamonds (Carat)"));
     w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
@@ -2069,7 +2069,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
     pay_sizer->Add(btn_sizer, wxSizerFlags(g_flagsV).Center());
     w_add_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("&Add…"));
-    mmToolTip(w_add_btn, _t("Add a payment from an account, a gold savings plan, or melted or returned jewellery"));
+    mmToolTip(w_add_btn, _t("Add a payment from an account, a gold savings plan, or exchanged, melted or returned jewellery"));
     btn_sizer->Add(w_add_btn, g_flagsH);
     w_change_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("C&hange…"));
     mmToolTip(w_change_btn, _t("Change the selected payment"));
@@ -2082,23 +2082,23 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     wxPanel* panel = nullptr;
     wxFlexGridSizer* grid = add_grid(w_pay_panel, pay_sizer, panel);
     if (!m_piece.m_is_minted) {
-        add_label(panel, grid, _t("Old Jewellery in Exchange"));
+        add_label(panel, grid, _t("Old Jewellery Not in My List"));
         w_old_gold_text = add_amount(panel, grid, currency_n, m_piece.m_old_gold);
         mmToolTip(w_old_gold_text,
-            _t("What the shop gave for old jewellery that is not in your list. It pays a part of the bill, but no account changes.")
+            _t("What the shop gave for old jewellery that is not in your list. If it is in your list, mark it there as exchanged, and then use Add here to pay with it.")
         );
     }
     w_total_label = add_result(panel, grid, _t("Bill Total"), true);
     w_paid_label  = add_result(panel, grid, _t("Paid"));
-    mmToolTip(w_paid_label, _t("The payments, the old jewellery in exchange, and what was not paid from your accounts"));
+    mmToolTip(w_paid_label, _t("The payments, the old jewellery, and what is marked as paid"));
     w_left_label  = add_result(panel, grid, _t("Left to Pay"), true);
     mmToolTip(w_left_label, _t("It is taken off your total financial worth until you add the payment here."));
     w_outside_check = new wxCheckBox(w_pay_panel, wxID_ANY,
-        _t("Already Paid, Not from My Accounts")
+        _t("Mark as Paid")
     );
     w_outside_check->SetValue(m_piece.m_is_paid_outside);
     mmToolTip(w_outside_check,
-        _t("Tick it for an old purchase, or if the money did not come from an account in this app. The rest of the bill then counts as paid. No account changes.")
+        _t("Tick it if you paid this before you kept records here. No account changes.")
     );
     pay_sizer->Add(w_outside_check, g_flagsV);
 
@@ -2299,6 +2299,9 @@ std::vector<GoldSourceA> GoldPieceDialog::sources(int without) const
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         if (asset_d.m_id == m_asset_d.m_id || !GoldPiece::find(asset_d.m_id).m_is_melted)
             continue;
+        // a piece cannot pay for what has paid for it
+        if (GoldPiece::is_paid_with(asset_d.m_id, m_asset_d.m_id))
+            continue;
         const double most = available(GoldPayment::MELTED, asset_d.m_id, without);
         if (most >= s_cent)
             source_aa[GoldPayment::MELTED].push_back({ asset_d.m_id, asset_d.m_name, most });
@@ -2496,7 +2499,7 @@ bool GoldPieceDialog::checkPayments(const mmDate& date)
         if (payment.kind == GoldPayment::MELTED) {
             if (payment.date.isoDate() < GoldPiece::find(payment.source_id).m_out_date) {
                 warn(this, wxString::Format(
-                    _t("The payment from \"%s\" is before the day it was melted or returned."),
+                    _t("The payment from \"%s\" is before the day it went to the shop."),
                     payment.source_name()
                 ));
                 return false;
@@ -2609,7 +2612,7 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
     )
         return warn(this, _t("The date is in the future."));
     if (piece.is_out() && date.isoDate() > piece.m_out_date)
-        return warn(this, _t("The date is after the item was sold, given, melted or returned."));
+        return warn(this, _t("The date is after the item was sold, exchanged, given, melted or returned."));
 
     const GoldPiece::Bill b = piece.bill();
     if (!piece.m_is_gift && b.is_known && left(piece, b) <= -1.0 + s_cent)
@@ -2857,17 +2860,19 @@ bool GoldPieceDialog::savePayments(GoldPiece& piece)
 // -- GoldPieceOutDialog
 
 
-// Sell a piece, give it away, or give it to a shop to be melted. The details of
-// a melted piece can be changed.
+// Sell a piece, exchange it, give it away, have it melted, or return it. The
+// details can be changed if the shop has a balance for it.
 class GoldPieceOutDialog : public wxDialog
 {
 private:
-    enum { HOW_SOLD = 0, HOW_GIVEN, HOW_MELTED, HOW_RETURNED };
+    // An exchanged piece is the same as a melted one, with another name.
+    enum HOW { HOW_SOLD = 0, HOW_EXCHANGED, HOW_GIVEN, HOW_MELTED, HOW_RETURNED };
 
     AssetData m_asset_d;
     const GoldPiece m_piece;
     const GoldPiece::Figures m_figures;
     const bool m_is_edit;       // the shop has a balance for it
+    std::vector<HOW> m_how_a;   // the choices
     bool m_has_shop_balance = false;    // the last choice where the money went
     wxArrayInt64 m_to_id_a;
 
@@ -2889,9 +2894,14 @@ public:
 private:
     // the cost, or what was paid if it is returned before the bill was paid
     double cost() const {
-        return w_how_choice->GetSelection() == HOW_RETURNED
-            ? m_figures.return_base : m_figures.full_cost;
+        return selectedHow() == HOW_RETURNED ? m_figures.return_base : m_figures.full_cost;
     }
+    HOW selectedHow() const {
+        const int i = w_how_choice->GetSelection();
+        return (i >= 0) ? m_how_a[i] : m_how_a.front();
+    }
+    // the shop has it, and it owes the value
+    static bool is_traded(HOW how) { return how == HOW_MELTED || how == HOW_EXCHANGED; }
     // the shop keeps the money, until it is used for other jewellery
     bool isShopBalance() const;
     void updateHow();
@@ -2908,12 +2918,14 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
     SetExtraStyle(GetExtraStyle() | wxWS_EX_BLOCK_EVENTS);
     wxDialog::Create(parent_win, wxID_ANY,
         m_piece.m_is_returned ? _t("Edit Return") :
+        m_piece.m_is_exchanged ? _t("Edit Exchange") :
         m_piece.m_is_melted ? _t("Edit Melting") :
-        _t("Sell, Give, Melt or Return")
+        _t("Sell, Exchange or Give")
     );
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
     const Box box = add_box(this, add_box_row(this),
         m_piece.m_is_returned ? _t("Return Details") :
+        m_piece.m_is_exchanged ? _t("Exchange Details") :
         m_piece.m_is_melted ? _t("Melting Details") :
         _t("Details")
     );
@@ -2923,15 +2935,29 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
     add_fixed(panel, grid, _t("Item Name"), m_asset_d.m_name);
     add_label(panel, grid, _t("What Happened"));
     w_how_choice = new wxChoice(panel, wxID_ANY);
-    w_how_choice->Append(_t("Sold"));
-    w_how_choice->Append(_t("Given as a Gift"));
-    w_how_choice->Append(_t("Melted"));
-    w_how_choice->Append(_t("Returned to the Shop"));
-    w_how_choice->SetSelection(
-        m_piece.m_is_returned ? HOW_RETURNED :
-        m_piece.m_is_melted ? HOW_MELTED : HOW_SOLD
-    );
-    w_how_choice->Enable(!m_is_edit);
+    const HOW old_how = m_piece.m_is_returned ? HOW_RETURNED :
+        m_piece.m_is_exchanged ? HOW_EXCHANGED :
+        m_piece.m_is_melted ? HOW_MELTED : HOW_SOLD;
+    const std::pair<HOW, wxString> how_a[] = {
+        { HOW_SOLD,      _t("Sold") },
+        { HOW_EXCHANGED, _t("Exchanged") },
+        { HOW_GIVEN,     _t("Given as a Gift") },
+        { HOW_MELTED,    _t("Melted") },
+        { HOW_RETURNED,  _t("Returned to the Shop") }
+    };
+    for (const auto& how : how_a) {
+        // melted and exchanged can be changed into each other, also if it was used
+        if (m_is_edit && how.first != old_how &&
+            !(is_traded(how.first) && is_traded(old_how))
+        )
+            continue;
+        m_how_a.push_back(how.first);
+        w_how_choice->Append(how.second);
+        if (how.first == old_how)
+            w_how_choice->SetSelection(static_cast<int>(m_how_a.size()) - 1);
+    }
+    w_how_choice->Enable(m_how_a.size() > 1);
+    mmToolTip(w_how_choice, _t("Exchanged: the shop takes it for other jewellery. Then add it as a payment of the new item."));
     grid->Add(w_how_choice, g_flagsExpand);
     w_date_picker = add_date(panel, grid, _t("Date"));
     if (m_is_edit) {
@@ -2974,15 +3000,15 @@ GoldPieceOutDialog::GoldPieceOutDialog(wxWindow* parent_win, const AssetData& as
 
 bool GoldPieceOutDialog::isShopBalance() const
 {
-    const int how = w_how_choice->GetSelection();
-    return how == HOW_MELTED || (how == HOW_RETURNED && m_has_shop_balance &&
+    const HOW how = selectedHow();
+    return is_traded(how) || (how == HOW_RETURNED && m_has_shop_balance &&
         w_to_choice->GetSelection() == static_cast<int>(w_to_choice->GetCount()) - 1
     );
 }
 
 void GoldPieceOutDialog::updateHow()
 {
-    const int how = w_how_choice->GetSelection();
+    const HOW how = selectedHow();
     // only a refund can stay in the shop; it is the last choice
     if (how == HOW_RETURNED && !m_has_shop_balance) {
         w_to_choice->Append(_t("Balance Kept by the Shop"));
@@ -2997,17 +3023,18 @@ void GoldPieceOutDialog::updateHow()
         w_to_choice->Delete(last);
         m_has_shop_balance = false;
     }
-    w_amount_label->SetLabelText(how == HOW_MELTED
-        ? _t("Value Given by the Shop") :
+    w_amount_label->SetLabelText(how == HOW_EXCHANGED
+        ? _t("Exchange Value") :
+        how == HOW_MELTED ? _t("Value Given by the Shop") :
         how == HOW_RETURNED ? _t("Refund") : _t("Amount Received")
     );
-    mmToolTip(w_amount_text, how == HOW_MELTED
+    mmToolTip(w_amount_text, is_traded(how)
         ? _t("No account changes. The shop owes you this value until you use it for other jewellery.") :
         how == HOW_RETURNED
         ? _t("What the shop gave back, to an account or as a balance for other jewellery. Leave it blank if nothing was paid.")
         : _t("What came to your account")
     );
-    w_whom_label->SetLabelText((how == HOW_MELTED || how == HOW_RETURNED) ? _t("Shop") :
+    w_whom_label->SetLabelText((is_traded(how) || how == HOW_RETURNED) ? _t("Shop") :
         how == HOW_GIVEN ? _t("Given To") : _t("To Whom")
     );
     // the list is changed, and the text stays
@@ -3030,7 +3057,7 @@ void GoldPieceOutDialog::updateHow()
 void GoldPieceOutDialog::updateProfit()
 {
     double amount = 0.0;
-    const bool is_known = w_how_choice->GetSelection() != HOW_GIVEN &&
+    const bool is_known = selectedHow() != HOW_GIVEN &&
         w_amount_text->GetDouble(amount);
     // without a cost, there is no gain
     show_result(w_profit_label,
@@ -3040,7 +3067,7 @@ void GoldPieceOutDialog::updateProfit()
 
 void GoldPieceOutDialog::onOk(wxCommandEvent& WXUNUSED(event))
 {
-    const int how = w_how_choice->GetSelection();
+    const HOW how = selectedHow();
     const mmDate date = mmDate(w_date_picker->GetValue());
     if (date < m_asset_d.m_start_date)
         return warn(this, _t("The date is before you got this item."));
@@ -3064,7 +3091,7 @@ void GoldPieceOutDialog::onOk(wxCommandEvent& WXUNUSED(event))
         if (amount < s_cent)
             return warn(this, _t("Enter the amount."));
     }
-    const bool is_balance = isShopBalance() && (how == HOW_MELTED || amount >= s_cent);
+    const bool is_balance = isShopBalance() && (is_traded(how) || amount >= s_cent);
     const bool is_deposit = (how == HOW_SOLD) ||
         (how == HOW_RETURNED && !isShopBalance() && amount >= s_cent);
     if (is_deposit) {
@@ -3118,8 +3145,9 @@ void GoldPieceOutDialog::onOk(wxCommandEvent& WXUNUSED(event))
     piece.m_given      = (how == HOW_GIVEN);
     piece.m_is_returned = (how == HOW_RETURNED);
     piece.m_is_melted  = is_balance;
+    piece.m_is_exchanged = (how == HOW_EXCHANGED);
     piece.m_melt_value = piece.m_is_melted ? amount : 0.0;
-    piece.m_melt_shop  = (how == HOW_MELTED || how == HOW_RETURNED) ? whom : wxString("");
+    piece.m_melt_shop  = (is_traded(how) || how == HOW_RETURNED) ? whom : wxString("");
     piece.m_given_to       = piece.m_given ? whom : wxString("");
     piece.m_given_occasion = piece.m_given ? clean(w_occasion_combo) : wxString("");
     ok = ok && piece.save();
@@ -3601,12 +3629,12 @@ static bool is_not_used(wxWindow* win, int64 asset_id)
     if (names.empty())
         return true;
     warn(win, wxString::Format(
-        _t("The value of this melted or returned item was used for %s. Remove that payment first."), names
+        _t("The value that the shop gave for this item was used for %s. Remove that payment first."), names
     ));
     return false;
 }
 
-// Undo a sale, a gift, a melting or a return.
+// Undo a sale, an exchange, a gift, a melting or a return.
 static bool own_piece_again(wxWindow* win, int64 asset_id)
 {
     if (!is_not_used(win, asset_id))
@@ -3635,6 +3663,7 @@ static bool own_piece_again(wxWindow* win, int64 asset_id)
     piece.m_given_to       = "";
     piece.m_given_occasion = "";
     piece.m_is_melted  = false;
+    piece.m_is_exchanged = false;
     piece.m_is_returned = false;
     piece.m_melt_value = 0.0;
     piece.m_melt_shop  = "";
@@ -3668,6 +3697,8 @@ static bool delete_piece(wxWindow* win, int64 asset_id)
             ? _t("This item was yours before you gave it, so it cannot be deleted here. First use Take Back into My Jewellery.") :
             piece.m_is_returned
             ? _t("This item was returned to the shop. First use Undo Return.") :
+            piece.m_is_exchanged
+            ? _t("This item was exchanged. First use Undo Exchange.") :
             piece.m_is_melted
             ? _t("This item was melted. First use Undo Melting.")
             : _t("This item was sold. First use Undo Sale.")
@@ -3697,7 +3728,7 @@ static bool delete_piece(wxWindow* win, int64 asset_id)
     }
     if (!confirm(win, trx_id_a.empty() && piece.m_melt_a.empty()
         ? _t("The item will be deleted.")
-        : _t("The item will be deleted. What was paid for it goes back to the accounts, the gold savings plan, the digital gold, or the melted jewellery.")
+        : _t("The item will be deleted. What was paid for it goes back to the accounts, the gold savings plan, the digital gold, or the balance with the shop.")
     ))
         return false;
 
@@ -3739,11 +3770,11 @@ bool mark_gold_paid(wxWindow* win, const std::vector<int64>& asset_id_a)
             continue;
         const AssetData asset_d = *asset_n;
         const GoldPiece piece = GoldPiece::find(asset_id);
-        const double left = piece.figures(asset_d).left;
-        if (left <= 0)
+        const double to_mark = piece.figures(asset_d).to_mark;
+        if (to_mark <= 0)
             continue;
         piece_a.push_back(piece);
-        sum += left;
+        sum += to_mark;
     }
     if (piece_a.empty()) {
         warn(win, _t("Nothing is left to pay for the selected entries."));
@@ -3752,8 +3783,8 @@ bool mark_gold_paid(wxWindow* win, const std::vector<int64>& asset_id_a)
     const int count = static_cast<int>(piece_a.size());
     if (!confirm(win, wxString::Format(
         wxPLURAL(
-            "%d entry with %s left to pay is marked as already paid, but not from your accounts. No account changes.",
-            "%d entries with %s left to pay are marked as already paid, but not from your accounts. No account changes.",
+            "%d entry (%s) will be marked as paid. No account changes.",
+            "%d entries (%s in total) will be marked as paid. No account changes.",
             count
         ),
         count, CurrencyModel::instance().toCurrency(sum)

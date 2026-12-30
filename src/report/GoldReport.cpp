@@ -109,7 +109,7 @@ static T& find_group(std::vector<T>& group_a, const wxString& name)
 const wxString GoldReport::type_name(TYPE type)
 {
     switch (type) {
-    case TYPE_SOLD:    return _n("Sold, Melted and Returned Jewellery");
+    case TYPE_SOLD:    return _n("Sold and Exchanged Jewellery");
     case TYPE_CHARGES: return _n("Making Charges and Tax");
     case TYPE_GIFTS:   return _n("Gifts Given");
     default:           return _n("Jewellery Summary");
@@ -366,7 +366,7 @@ void GoldReport::addSold(mmHTMLBuilder& hb) const
     });
     hb.endTfoot();
     hb.endTable();
-    add_note(hb, _t("For a melted or returned item, the amount is what the shop gave for it, also as a balance. For a gift that you received, the cost is its value on the day you received it. For an item that was returned before the whole bill was paid, the cost is what was paid."));
+    add_note(hb, _t("Melted and returned items are here too. For an exchanged, melted or returned item, the amount is what the shop gave for it, also as a balance. For a gift that you received, the cost is its value on the day you received it. For an item that was returned before the whole bill was paid, the cost is what was paid."));
     if (no_base > 0)
         add_note(hb, wxString::Format(wxPLURAL(
             "%d entry has no cost. It is not in the profit or loss.",
@@ -449,7 +449,7 @@ void GoldReport::addCharges(mmHTMLBuilder& hb) const
     });
     hb.endTfoot();
     hb.endTable();
-    add_note(hb, _t("These charges are a part of the cost, but they do not come back when the jewellery is sold. The percent is of the cost. The discount is not taken off the charges. Bought jewellery that was sold, melted or returned is included."));
+    add_note(hb, _t("These charges are a part of the cost, but they do not come back when the jewellery is sold. The percent is of the cost. The discount is not taken off the charges. Bought jewellery that was sold, exchanged, melted or returned is included."));
     if (no_parts > 0)
         add_note(hb, wxString::Format(wxPLURAL(
             "%d bought entry is left out, because its bill has no details.",

@@ -177,6 +177,9 @@ struct GoldPiece
         double outside     = 0.0;   // the part of it that no account has paid
         double left        = 0.0;   // still to be paid; it is taken off the total worth
         double melted_left = 0.0;   // still owed by the shop
+        // What the user can mark as paid: what is left. Also what was not paid for
+        // a returned piece, if the shop gave back more than the known payments.
+        double to_mark     = 0.0;
     };
 
     int64    m_asset_id    = -1;
@@ -221,6 +224,8 @@ struct GoldPiece
     bool     m_is_melted    = false;
     double   m_melt_value   = 0.0;
     wxString m_melt_shop;
+    // The same, but it was exchanged for other jewellery. Only the names differ.
+    bool     m_is_exchanged = false;
     // If it was returned to the shop. The refund went to an account, as in a
     // sale, or the shop keeps it; then m_is_melted is set too.
     bool     m_is_returned  = false;
@@ -344,6 +349,9 @@ struct GoldPiece
 
     // the pieces that were paid with this melted piece
     static auto uses(int64 asset_id) -> std::vector<Melt>;
+    // The piece was paid with the other one, or with a piece that was, etc. Then
+    // it cannot pay for the other one.
+    static bool is_paid_with(int64 asset_id, int64 other_id);
     // their names, for a message; empty if there are none
     static auto used_by(int64 asset_id) -> wxString;
     // what the shop still owes for this melted piece on a date

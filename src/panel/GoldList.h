@@ -55,6 +55,8 @@ private:
     wxSharedPtr<wxListItemAttr> w_dim_attr1, w_dim_attr2;
     // melted jewellery
     wxSharedPtr<wxListItemAttr> w_melted_attr1, w_melted_attr2;
+    // jewellery that was exchanged
+    wxSharedPtr<wxListItemAttr> w_exchanged_attr1, w_exchanged_attr2;
     // jewellery that was returned to the shop
     wxSharedPtr<wxListItemAttr> w_returned_attr1, w_returned_attr2;
     // gifts that were received

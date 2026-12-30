@@ -60,13 +60,14 @@ private:
         bool is_gift   = false; // jewellery that was received as a gift
         bool is_given  = false; // it was the user's own jewellery
         bool is_returned = false; // jewellery; it went back to the shop
+        bool is_exchanged = false; // the same as is_melted, with another name
         // jewellery and gifts: for the sums of the selected rows
         int    qty      = 1;
         double cost     = 0.0;
         double value    = 0.0;
         double gain     = 0.0;
         bool   is_gain_known = false;   // the cost and the value are known
-        double left     = 0.0;  // still to be paid
+        double to_mark  = 0.0;  // can be marked as paid
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command

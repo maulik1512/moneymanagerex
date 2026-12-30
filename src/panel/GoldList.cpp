@@ -104,7 +104,7 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 16, true, _n("Gain/Loss"),       95,  _FR, true,  false },
         { 17, true, _n("Gain/Loss %"),     80,  _FR, true,  false },
         { 18, true, _n("Status"),          150, _FL, true,  false },
-        { 19, true, _n("Melted Balance"),  100, _FR, true,  false },
+        { 19, true, _n("Shop Balance"),    100, _FR, true,  false },
         { 20, true, _n("Notes"),           220, _FL, true,  false },
         // the widths and the order are saved by id: add new columns at the end
         { 21, true, _n("Belongs To"),      100, _FL, true,  false },
@@ -168,6 +168,12 @@ static wxListItemAttr* new_melted_attr(const wxListItemAttr& attr)
     return new_colour_attr(attr, wxColour(166, 84, 0), wxColour(255, 183, 77));
 }
 
+// green
+static wxListItemAttr* new_exchanged_attr(const wxListItemAttr& attr)
+{
+    return new_colour_attr(attr, wxColour(27, 113, 50), wxColour(129, 199, 132));
+}
+
 // violet
 static wxListItemAttr* new_gift_attr(const wxListItemAttr& attr)
 {
@@ -186,6 +192,8 @@ GoldList::GoldList(GoldPanel* panel, wxWindow* parent_win, LAYOUT layout) :
     w_dim_attr2(new_dim_attr(*w_attr2)),
     w_melted_attr1(new_melted_attr(*w_attr1)),
     w_melted_attr2(new_melted_attr(*w_attr2)),
+    w_exchanged_attr1(new_exchanged_attr(*w_attr1)),
+    w_exchanged_attr2(new_exchanged_attr(*w_attr2)),
     w_returned_attr1(new_returned_attr(*w_attr1)),
     w_returned_attr2(new_returned_attr(*w_attr2)),
     w_gift_attr1(new_gift_attr(*w_attr1)),
@@ -266,6 +274,8 @@ wxListItemAttr* GoldList::OnGetItemAttr(long row) const
         return ListBase::OnGetItemAttr(row);
     if (row_n->is_returned)
         return (row % 2) ? w_returned_attr2.get() : w_returned_attr1.get();
+    if (row_n->is_exchanged)
+        return (row % 2) ? w_exchanged_attr2.get() : w_exchanged_attr1.get();
     if (row_n->is_melted)
         return (row % 2) ? w_melted_attr2.get() : w_melted_attr1.get();
     return (row % 2) ? w_dim_attr2.get() : w_dim_attr1.get();

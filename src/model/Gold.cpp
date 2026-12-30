@@ -445,6 +445,9 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
         piece.m_is_melted = j_doc["MELT"].GetBool() && piece.is_out();
     if (j_doc.HasMember("RETURNED") && j_doc["RETURNED"].IsBool())
         piece.m_is_returned = j_doc["RETURNED"].GetBool() && piece.is_out();
+    if (j_doc.HasMember("EXCHANGED") && j_doc["EXCHANGED"].IsBool())
+        piece.m_is_exchanged = j_doc["EXCHANGED"].GetBool() &&
+            piece.m_is_melted && !piece.m_is_returned;
     read_number("MELT_VALUE",   piece.m_melt_value);
     read_text(  "MELT_SHOP",    piece.m_melt_shop);
     read_text(  "GIFT_FROM",      piece.m_gift_from);
@@ -599,6 +602,10 @@ bool GoldPiece::save() const
         json_writer.Key("MELT");
         json_writer.Bool(true);
         write_number("MELT_VALUE", m_melt_value);
+        if (m_is_exchanged) {
+            json_writer.Key("EXCHANGED");
+            json_writer.Bool(true);
+        }
     }
     if (m_is_melted || m_is_returned)
         write_text("MELT_SHOP", m_melt_shop);
@@ -815,6 +822,7 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
         f.paid = recorded + m_old_gold + f.outside;
         const double not_paid = unpaid(f.bill, now, today, f.outside);
         f.left = m_is_returned ? 0.0 : not_paid;
+        f.to_mark = not_paid;
         f.return_base = std::max(f.cost - not_paid, 0.0);
     }
     else
@@ -832,6 +840,9 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     else
         // what is still to be paid does not change the value of the piece
         f.value = AssetModel::instance().get_data_value(asset_d).second + f.left;
+    // An order that was cancelled before it was paid stays as it is.
+    if (m_is_returned && f.value < f.return_base + s_cent)
+        f.to_mark = 0.0;
     // a piece that was returned before anything was paid has cost nothing
     f.has_gain = f.full_cost > 0 && !is_given();
     f.gain = f.has_gain ? f.value - f.base : 0.0;
@@ -936,6 +947,25 @@ std::vector<GoldPiece::Melt> GoldPiece::uses(int64 asset_id)
     return use_a;
 }
 
+bool GoldPiece::is_paid_with(int64 asset_id, int64 other_id)
+{
+    const auto& piece_m = gold_pieces().piece_m;
+    std::vector<int64> id_a = { asset_id };
+    // the list grows with the pieces that have paid; each is there only once
+    for (size_t i = 0; i < id_a.size(); ++i) {
+        const auto it = piece_m.find(id_a[i]);
+        if (it == piece_m.end())
+            continue;
+        for (const Melt& melt : it->second.m_melt_a) {
+            if (melt.m_asset_id == other_id)
+                return true;
+            if (std::find(id_a.begin(), id_a.end(), melt.m_asset_id) == id_a.end())
+                id_a.push_back(melt.m_asset_id);
+        }
+    }
+    return false;
+}
+
 wxString GoldPiece::used_by(int64 asset_id)
 {
     wxString text;
@@ -999,6 +1029,8 @@ const wxString GoldPiece::status_name(bool with_gift) const
         name = _t("Given");
     else if (m_is_returned)
         name = _t("Returned");
+    else if (m_is_exchanged)
+        name = _t("Exchanged");
     else if (m_is_melted)
         name = _t("Melted");
     else if (is_out())

@@ -174,12 +174,12 @@ void GoldPanel::createCommands()
         _t("&Open "), _t("Open the selected item"), _t("&Open")
     };
     const Command reports = { Command::KIND_REPORTS, GoldAction::RATE,
-        _t("Re&ports"), _t("Summary by type or purity, sold, melted and returned items, making charges and tax, gifts given"),
+        _t("Re&ports"), _t("Summary by type or purity, sold and exchanged items, making charges and tax, gifts given"),
         _tu("Re&ports…")
     };
-    const Command paid = { action, GoldAction::PIECE_PAID, _t("Mark as Already P&aid"),
-        _t("What is left to pay for the selected entries was paid, but not from your accounts in this app. You can select many entries with Ctrl or Shift."),
-        _tu("Mark as Already P&aid…")
+    const Command paid = { action, GoldAction::PIECE_PAID, _t("Mark as P&aid"),
+        _t("Use it if you paid the selected entries before you kept records here. No account changes. You can select many entries with Ctrl or Shift."),
+        _tu("Mark as P&aid…")
     };
     const Command to_excel = { Command::KIND_EXPORT, GoldAction::RATE,
         _tu("E&xport to Excel…"),
@@ -218,12 +218,12 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_JEWELLERY:
-        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the cost of its stones. Making charges, GST and discount are not a part of the value. For a gift that you received, the cost is its value on the day you received it; edit the gift to add it. What you sold, melted or returned stays in the list below the others. What you gave away is in Gifts Given.");
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the cost of its stones. Making charges, GST and discount are not a part of the value. For a gift that you received, the cost is its value on the day you received it; edit the gift to add it. What you sold, exchanged, melted or returned stays in the list below the others. What you gave away is in Gifts Given.");
         m_command_a = {
             { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
-            { action, GoldAction::PIECE_OUT, _t("&Sell, Give, Melt or Return"),
-                _t("Sell the selected item, give it away, give it to a shop to be melted, or return it"), _tu("&Sell, Give, Melt or Return…") },
+            { action, GoldAction::PIECE_OUT, _t("&Sell, Exchange or Give"),
+                _t("Sell the selected item, exchange it for other jewellery, give it away, have it melted, or return it"), _tu("&Sell, Exchange or Give…") },
             { action, GoldAction::PIECE_DELETE, _t("&Delete "), _t("Delete Jewellery"), _tu("&Delete Jewellery…") },
             { action, GoldAction::LISTS, _t("Manage &Lists"),
                 _t("Add, rename or delete jewellery types, shops and persons"), _tu("Manage &Lists…") },
@@ -236,7 +236,7 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_GIFTS:
-        m_tip = _t("Jewellery and coins that you gave to others. What you bought as a gift is an expense. What you gave from your own jewellery is not counted as yours any more. To give something from your jewellery, use Sell, Give, Melt or Return on the Jewellery page.");
+        m_tip = _t("Jewellery and coins that you gave to others. What you bought as a gift is an expense. What you gave from your own jewellery is not counted as yours any more. To give something from your jewellery, use Sell, Exchange or Give on the Jewellery page.");
         m_command_a = {
             { action, GoldAction::PIECE_GIVE, _t("&New "),
                 _t("Buy jewellery or a coin as a gift for someone"), _tu("&New Gift…") },
@@ -687,14 +687,15 @@ wxString GoldPanel::jewellery_info(
             add(", ", _t("From My Accounts") + " " + money(paid));
         for (const GoldPiece::Melt& melt : piece.m_melt_a) {
             const AssetData* melted_n = AssetModel::instance().get_idN_data_n(melt.m_asset_id);
-            add(", ", _t("Melted or Returned") + " " + (melted_n ? melted_n->m_name : wxString("?")) +
+            add(", ", GoldPiece::find(melt.m_asset_id).status_name(false) + " " +
+                (melted_n ? melted_n->m_name : wxString("?")) +
                 " " + money(melt.m_amount)
             );
         }
         if (piece.m_old_gold > 0)
-            add(", ", _t("Old Jewellery in Exchange") + " " + money(piece.m_old_gold));
+            add(", ", _t("Old Jewellery Not in My List") + " " + money(piece.m_old_gold));
         if (figures.outside >= s_cent)
-            add(", ", _t("Not from My Accounts") + " " + money(figures.outside));
+            add(", ", _t("Marked as Paid") + " " + money(figures.outside));
         const double unpaid = figures.cost - figures.return_base;
         if (piece.m_is_returned && unpaid >= s_cent)
             add(", ", _t("Not Paid Before It Was Returned") + " " + money(unpaid));
@@ -708,7 +709,8 @@ wxString GoldPanel::jewellery_info(
         add("", piece.m_is_returned
             ? _t("Refund") + " " + money(figures.value) + " " + (piece.m_is_melted
                 ? _t("kept by the shop") : _t("to your account"))
-            : _t("Value Given by the Shop") + " " + money(piece.m_melt_value)
+            : (piece.m_is_exchanged ? _t("Exchange Value") : _t("Value Given by the Shop")) +
+                " " + money(piece.m_melt_value)
         );
         if (!piece.m_melt_shop.empty())
             add(", ", _t("Shop") + " " + piece.m_melt_shop);
@@ -720,7 +722,7 @@ wxString GoldPanel::jewellery_info(
         }
         if (piece.m_is_melted)
             add(", ", _t("Balance") + " " + money(piece.melted_left()));
-        end_line((piece.m_is_returned ? _t("Returned") : _t("Melted")) + ": ");
+        end_line(piece.status_name(false) + ": ");
     }
 
     if (!asset_d.m_notes.empty())
@@ -800,6 +802,7 @@ void GoldPanel::loadJewellery()
         row.is_melted   = piece.m_is_melted;
         row.is_gift     = piece.m_is_gift;
         row.is_returned = piece.m_is_returned;
+        row.is_exchanged = piece.m_is_exchanged;
         row.qty   = piece.m_qty;
         row.cost  = f.full_cost;
         row.value = f.value;
@@ -807,7 +810,7 @@ void GoldPanel::loadJewellery()
         // without a rate, the value today is only the cost
         row.is_gain_known = f.has_gain &&
             (piece.is_out() || piece.pure_grams() <= 0 || rate > 0);
-        row.left  = f.left;
+        row.to_mark = f.to_mark;
         m_row_a.push_back(row);
         t.add(piece, f);
     }
@@ -840,7 +843,7 @@ void GoldPanel::loadJewellery()
     if (t.left > 0)
         item_a.push_back({ _t("Left to Pay"), money(t.left) });
     if (t.melted > 0)
-        item_a.push_back({ _t("Melted/Returned Balance"), money(t.melted) });
+        item_a.push_back({ _t("Balance with Shops"), money(t.melted) });
     m_totals->show(item_a);
 
     if (t.left <= 0 && t.melted <= 0)
@@ -883,7 +886,7 @@ void GoldPanel::loadGifts()
         Row& row = m_row_a.back();
         row.qty  = piece.m_qty;
         row.cost = f.full_cost;
-        row.left = f.left;
+        row.to_mark = f.to_mark;
         person_a.push_back(piece.m_given_to);
         Person& person = person_m[piece.m_given_to.Lower()];
         ++person.count;
@@ -1045,7 +1048,7 @@ bool GoldPanel::isEnabled(const Command& command) const
     case GoldAction::PIECE_PAID: {
         const std::vector<const Row*> row_a = selectedRows();
         return std::any_of(row_a.begin(), row_a.end(), [](const Row* a_row_n) {
-            return a_row_n->left > 0;
+            return a_row_n->to_mark > 0;
         });
     }
     case GoldAction::PIECE_EDIT:
@@ -1080,8 +1083,10 @@ void GoldPanel::updateBottomPanel()
             m_page == PAGE_JEWELLERY && isShown(command)
         ) {
             command.menu = row_n->is_returned ? _tu("Undo Return…") :
+                row_n->is_exchanged ? _tu("Undo Exchange…") :
                 row_n->is_melted ? _tu("Undo Melting…") : _tu("Undo Sale…");
             set_button_label(command.btn, row_n->is_returned ? _t("Undo Return") :
+                row_n->is_exchanged ? _t("Undo Exchange") :
                 row_n->is_melted ? _t("Undo Melting") : _t("Undo Sale")
             );
         }
@@ -1093,10 +1098,13 @@ void GoldPanel::updateBottomPanel()
         if (command.action == GoldAction::PIECE_OUT && m_page == PAGE_JEWELLERY) {
             const bool is_melted = row_n && row_n->is_melted;
             const bool is_returned = row_n && row_n->is_returned;
-            command.menu = !is_melted ? _tu("&Sell, Give, Melt or Return…") :
-                is_returned ? _tu("Edit &Return…") : _tu("Edit &Melting…");
-            set_button_label(command.btn, !is_melted ? _t("Sell, Give, Melt or Return") :
-                is_returned ? _t("Edit Return") : _t("Edit Melting")
+            const bool is_exchanged = row_n && row_n->is_exchanged;
+            command.menu = !is_melted ? _tu("&Sell, Exchange or Give…") :
+                is_returned ? _tu("Edit &Return…") :
+                is_exchanged ? _tu("Edit E&xchange…") : _tu("Edit &Melting…");
+            set_button_label(command.btn, !is_melted ? _t("Sell, Exchange or Give") :
+                is_returned ? _t("Edit Return") :
+                is_exchanged ? _t("Edit Exchange") : _t("Edit Melting")
             );
         }
     }

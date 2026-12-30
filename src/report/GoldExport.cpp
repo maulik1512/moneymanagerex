@@ -88,7 +88,7 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
         { _t("Cost"), 15 }, { _t("Paid Amount"), 15 }, { _t("Left to Pay"), 14 },
         { _t("Metal Value"), 15 }, { _t("Stone Value"), 14 }, { _t("Value Today"), 15 },
         { _t("Gain/Loss"), 14 }, { _t("Gain/Loss %"), 11 }, { _t("Status"), 18 },
-        { _t("Melted Balance"), 14 }, { _t("Notes"), 40 },
+        { _t("Shop Balance"), 14 }, { _t("Notes"), 40 },
         { _t("Belongs To"), 16 }, { _t("Billing Name"), 16 },
         { _t("Bill No."), 16 }, { _t("Rate per Gram"), 13 },
         { _t("Diamonds (Carat)"), 11 }, { _t("Diamond Cost"), 14 },
@@ -96,8 +96,8 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
         { _t("Making Charges"), 14 }, { _t("Extra Cost"), 13 }, { _t("Discount"), 13 },
         { _t("GST %"), 9 }, { _t("GST"), 13 }, { _t("Bill Total"), 15 },
         { _t("Gift From"), 16 }, { _t("Occasion"), 16 },
-        { _t("Date Sold, Melted or Returned"), 15 },
-        { _t("Amount When Sold, Melted or Returned"), 18 }
+        { _t("Date Sold, Exchanged, etc."), 15 },
+        { _t("Amount When Sold, Exchanged, etc."), 18 }
     };
     const mmDate today = mmDate::today();
     std::vector<SheetRow> row_a;
@@ -224,10 +224,10 @@ static mmXlsx::Sheet payments_sheet()
         if (piece.m_is_gift)
             continue;
         if (piece.m_old_gold > 0)
-            add(asset_d.m_start_date.isoDate(), _t("Old Jewellery in Exchange"), piece.m_old_gold);
+            add(asset_d.m_start_date.isoDate(), _t("Old Jewellery Not in My List"), piece.m_old_gold);
         const double outside = piece.figures(asset_d).outside;
         if (outside >= s_cent)
-            add(asset_d.m_start_date.isoDate(), _t("Not from My Accounts"), outside);
+            add(asset_d.m_start_date.isoDate(), _t("Marked as Paid"), outside);
     }
     add_rows(sheet, row_a);
     return sheet;
@@ -262,7 +262,7 @@ static mmXlsx::Sheet summary_sheet(const JewelleryTotals& totals, int gift_items
     if (totals.left > 0)
         add(_t("Left to Pay"), money(totals.left));
     if (totals.melted > 0)
-        add(_t("Melted/Returned Balance"), money(totals.melted));
+        add(_t("Balance with Shops"), money(totals.melted));
     add(_t("Counted in Total Worth"), money(totals.worth(), true));
     if (gift_items > 0) {
         add(_t("Gifts Given") + ": " + _t("Total Items"), whole(gift_items));
