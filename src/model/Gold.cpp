@@ -871,7 +871,7 @@ void GoldPiece::apply_value(
         value.second += cost - value.first;
         value.first = cost;
     }
-    const double received = piece.m_is_gift ? piece.received_value(b) : 0.0;
+    const double received = piece.m_is_gift ? piece.received_value(b, asset_d.m_start_date) : 0.0;
     if (received > 0)
         value = { received, received };
 
@@ -928,7 +928,7 @@ GoldPiece::Linked GoldPiece::linked(const AssetData& asset_d, const mmDate& date
     return linked(trx_until(linked_trx(asset_d), date));
 }
 
-double GoldPiece::received_value(const Bill& b) const
+double GoldPiece::received_value(const Bill& b, const mmDate& date) const
 {
     // without a rate or a total, the parts are not a bill
     if (b.is_known && (m_total > 0 || m_rate > 0))
@@ -939,7 +939,13 @@ double GoldPiece::received_value(const Bill& b) const
         if (sum > 0)
             return sum;
     }
-    return m_gift_value;
+    // without a rate, it is not known what the metal was worth
+    if (m_gift_value > 0 || pure_grams() <= 0)
+        return m_gift_value;
+    const double rate = rate_on(date);
+    return (rate > 0)
+        ? std::round(metal_value(rate) * 100.0) / 100.0 + m_diamond_cost + m_stone_cost
+        : 0.0;
 }
 
 double GoldPiece::given_value(const Bill& b) const
@@ -960,7 +966,7 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     const TrxModel::DataA trx_a = linked_trx(asset_d);
     f.linked = linked(trx_a);
     f.cost   = cost(asset_d, f.bill, f.linked);
-    f.full_cost = m_is_gift ? received_value(f.bill) : f.cost;
+    f.full_cost = m_is_gift ? received_value(f.bill, asset_d.m_start_date) : f.cost;
     if (!m_is_gift) {
         // the same as in apply_value(), which has only the payments until today
         const Linked now = linked(trx_until(trx_a, today));

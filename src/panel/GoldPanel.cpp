@@ -236,7 +236,7 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_JEWELLERY:
-        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the estimated recovery of its diamonds and other stones. If you do not enter the recovery, it is a percentage of their cost, which is set with the metal rates. Making charges, GST and discount are not a part of the value. For a gift that you received, the cost is its value on the day you received it; edit the gift to add it. What you sold, exchanged or returned stays in the list below the others. What you gave away is in Gifts Given.");
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the estimated recovery of its diamonds and other stones. If you do not enter the recovery, it is a percentage of their cost, which is set with the metal rates. Making charges, GST and discount are not a part of the value. For a gift that you received, the cost is its value on the day you received it: the bill, or else the metal with the rate of that day and the cost of its stones. What you sold, exchanged or returned stays in the list below the others. What you gave away is in Gifts Given.");
         m_command_a = {
             { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },

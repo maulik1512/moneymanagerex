@@ -267,6 +267,7 @@ struct GoldPiece
     // know what it was worth on that day, if there is no bill.
     wxString m_gift_from;
     wxString m_gift_occasion;
+    // from an earlier version; they cannot be typed any more, but they are kept
     double   m_gift_gold    = 0.0;   // of the metal, without stones
     double   m_gift_value   = 0.0;   // of the whole piece
 
@@ -345,9 +346,11 @@ struct GoldPiece
     double cost(const AssetData& asset_d, const Bill& b) const;
     double cost(const AssetData& asset_d, const Bill& b, const Linked& l) const;
 
-    // What a gift was worth when it was received: the total of the bill, or else
-    // the amounts that were typed for gold and stones, or for all; 0 if unknown.
-    double received_value(const Bill& b) const;
+    // What a gift was worth when it was received, on this date: the total of the
+    // bill, or else the metal with its rate of that day and the cost of the stones.
+    // It is 0 if there was no rate yet. The amounts that were typed in an earlier
+    // version are used before the rate.
+    double received_value(const Bill& b, const mmDate& date) const;
     // the value on the day it was given; 0 if there was no rate of its metal
     double given_value(const Bill& b) const;
     auto figures(const AssetData& asset_d) const -> Figures;

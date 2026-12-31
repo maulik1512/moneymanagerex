@@ -1869,10 +1869,6 @@ private:
     wxPanel*      w_gift_panel     = nullptr;
     wxComboBox*   w_from_combo     = nullptr;
     wxComboBox*   w_gift_occasion  = nullptr;
-    mmTextCtrl*   w_gift_gold_text = nullptr;
-    wxButton*     w_gift_rate_btn  = nullptr;
-    mmTextCtrl*   w_gift_text      = nullptr;
-    wxStaticText* w_received_label = nullptr;
     // bought for somebody
     wxPanel*      w_give_panel     = nullptr;
     wxComboBox*   w_given_to_combo = nullptr;
@@ -1935,8 +1931,6 @@ private:
     bool is_gift() const { return m_how == HOW_GIFT; }
     void onHow();
     void updateHow();
-    void onGiftRate();
-    double giftGold(const GoldPiece& piece) const;
     auto metal() const -> Metal::ID;
     void fillPurities(double purity);
     void suggestQty();
@@ -2212,8 +2206,7 @@ void GoldPieceDialog::createControls(int64 id)
         w_weight_text, w_gross_text, w_diamond_ct, w_diamond_text, w_stone_ct, w_stone_text,
         w_diamond_back, w_stone_back,
         w_rate_text, w_making_text, w_extra_text, w_discount_text, w_gst_text,
-        w_round_text, w_total_text,
-        w_gift_gold_text, w_gift_text
+        w_round_text, w_total_text
     }) {
         if (text)
             m_number_a.push_back(text);
@@ -2267,7 +2260,6 @@ void GoldPieceDialog::createControls(int64 id)
     w_outside_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { updateBill(); });
     if (w_how_choice) {
         w_how_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { onHow(); });
-        w_gift_rate_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onGiftRate(); });
     }
     // a new payment has the date of the piece
     w_date_picker->Bind(wxEVT_DATE_CHANGED, [this](wxDateEvent& event) {
@@ -2373,13 +2365,6 @@ void GoldPieceDialog::onWheel(wxMouseEvent& event)
     w_body->Scroll(x, std::max(y + (event.GetWheelRotation() > 0 ? -5 : 5), 0));
 }
 
-// The value of the metal with the rate of the day it was received.
-double GoldPieceDialog::giftGold(const GoldPiece& piece) const
-{
-    const double rate = piece.rate_on(mmDate(w_date_picker->GetValue()));
-    return std::round(piece.metal_value(rate) * 100.0) / 100.0;
-}
-
 Metal::ID GoldPieceDialog::metal() const
 {
     const int i = w_metal_choice->GetSelection();
@@ -2399,14 +2384,6 @@ void GoldPieceDialog::fillPurities(double purity)
     }
 }
 
-void GoldPieceDialog::onGiftRate()
-{
-    const double value = giftGold(typedPiece());
-    if (value >= s_cent)
-        w_gift_gold_text->SetValue(value, CurrencyModel::instance().get_base_data_n());
-    updateBill();
-}
-
 // Earrings and bangles are usually two, until the user enters a number.
 void GoldPieceDialog::suggestQty()
 {
@@ -2420,7 +2397,6 @@ void GoldPieceDialog::suggestQty()
 
 void GoldPieceDialog::createPurchaseBox(int64 id)
 {
-    const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
     wxSizer* content = nullptr;
     wxPanel* panel = add_section(w_body, m_left_sizer, "1.  " + wxString(_t("Purchase Details")), content);
     wxFlexGridSizer* grid = add_fields(content, 0);
@@ -2487,26 +2463,6 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
         w_from_combo = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_from, person_a);
         add_label(w_gift_panel, gift_grid, _t("Occasion"));
         w_gift_occasion = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_occasion, occasion_a);
-        add_label(w_gift_panel, gift_grid, _t("Metal Value (Approx.)"));
-        w_gift_gold_text = add_amount(w_gift_panel, gift_grid, currency_n, m_piece.m_gift_gold);
-        mmToolTip(w_gift_gold_text,
-            _t("If there is no bill: what the gold, silver or platinum was worth on the day you received it. Enter approximate costs of the stones in their own box.")
-        );
-        gift_grid->AddSpacer(0);
-        w_gift_rate_btn = new wxButton(w_gift_panel, wxID_ANY, _t("Use the &Metal Rate"));
-        mmToolTip(w_gift_rate_btn,
-            _t("Fill in the metal value with the weight, the purity and the rate of the metal on this date. You can change it.")
-        );
-        gift_grid->Add(w_gift_rate_btn, g_flagsExpand);
-        add_label(w_gift_panel, gift_grid, _t("Total Value (Approx.)"));
-        w_gift_text = add_amount(w_gift_panel, gift_grid, currency_n, m_piece.m_gift_value);
-        mmToolTip(w_gift_text,
-            _t("If you know only one amount for the whole piece. It is used if there is no bill and no metal value.")
-        );
-        w_received_label = add_result(w_gift_panel, gift_grid, _t("Cost"), true);
-        mmToolTip(w_received_label,
-            _t("For a gift, the cost is its value on the day you received it: the bill, or else the approximate values. The gain or loss is counted from it.")
-        );
 
         // bought for somebody
         wxFlexGridSizer* give_grid = add_grid(panel, content, w_give_panel);
@@ -2816,6 +2772,9 @@ void GoldPieceDialog::createPaymentBox()
         "5.  " + wxString(_t("Payment Details")), content
     );
     w_no_pay_label = new wxStaticText(box_panel, wxID_STATIC, _t("Nothing is paid for a gift that you received."));
+    mmToolTip(w_no_pay_label,
+        _t("The gain or loss of a gift is counted from its value on the day you received it: the bill, or else the metal with the rate of that day and the cost of the stones.")
+    );
     content->Add(w_no_pay_label, g_flagsV);
 
     w_pay_panel = new wxPanel(box_panel, wxID_STATIC);
@@ -2989,8 +2948,9 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_is_paid_outside = !piece.m_is_gift && w_outside_check->GetValue();
     piece.m_gift_from     = is_gift() ? clean(w_from_combo) : wxString("");
     piece.m_gift_occasion = is_gift() ? clean(w_gift_occasion) : wxString("");
-    piece.m_gift_gold     = is_gift() ? live(w_gift_gold_text) : 0.0;
-    piece.m_gift_value    = is_gift() ? live(w_gift_text) : 0.0;
+    // these are only kept, see received_value()
+    piece.m_gift_gold     = is_gift() ? m_piece.m_gift_gold : 0.0;
+    piece.m_gift_value    = is_gift() ? m_piece.m_gift_value : 0.0;
     if (w_out_panel) {
         piece.m_given_to       = clean(w_out_to_combo);
         piece.m_given_occasion = clean(w_out_occasion);
@@ -3125,16 +3085,6 @@ void GoldPieceDialog::updateBill()
     show_result(w_left_label, has_left, b.total - paid);
     updateStatus(has_left, paid, b.total - paid);
 
-    if (w_gift_panel) {
-        // with a bill, the approximate values are not needed
-        const bool has_bill = b.is_known && (piece.m_total > 0 || piece.m_rate > 0);
-        const double received = piece.received_value(b);
-        w_gift_gold_text->Enable(!has_bill);
-        w_gift_text->Enable(!has_bill);
-        w_gift_rate_btn->Enable(!has_bill && giftGold(piece) >= s_cent);
-        show_result(w_received_label, received > 0, received);
-    }
-
     showPayments();
     updateValue(piece, b);
 }
@@ -3199,7 +3149,7 @@ void GoldPieceDialog::updateValue(const GoldPiece& piece, const GoldPiece::Bill&
     // what it did cost, as in GoldPiece::cost()
     double cost = digitalCost();
     if (piece.m_is_gift)
-        cost = piece.received_value(b);
+        cost = piece.received_value(b, mmDate(w_date_picker->GetValue()));
     else if (b.is_known)
         cost += b.total - piece.m_round_off;
     else {
@@ -3718,8 +3668,9 @@ bool GoldPieceDialog::save(GoldPiece& piece, int64 gold_id, double grams)
     else if (l.paid + l.digital > 0 || l.received > 0)
         m_asset_d.m_value = l.paid + l.digital - l.received;
     else if (piece.m_is_gift) {
+        // a value from the metal rate is never stored, so it does not count here
         if (!m_old_payment_a.empty() || m_piece.m_to_give ||
-            m_piece.bill().is_known || piece.received_value(piece.bill()) > 0
+            m_piece.bill().is_known || piece.received_value(piece.bill(), mmDate::min()) > 0
         )
             m_asset_d.m_value = 0.0;
     }
