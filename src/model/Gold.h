@@ -220,6 +220,7 @@ struct GoldPiece
     double   m_rate         = 0.0;   // per gram, of the purity of the piece
     double   m_diamond_ct   = 0.0;
     double   m_diamond_cost = 0.0;
+    wxString m_stone_type;           // of the other stones: ruby, etc.
     double   m_stone_ct     = 0.0;
     double   m_stone_cost   = 0.0;
     DIAMOND  m_diamond_type = DIAMOND_UNKNOWN;
@@ -288,6 +289,8 @@ struct GoldPiece
     static auto find_all() -> AssetModel::DataA;
     // empty if it is not known
     static auto diamond_name(DIAMOND type) -> const wxString;
+    // the usual types of other stones, and those of all pieces
+    static auto stone_types() -> wxArrayString;
 
     // what was sold, given, exchanged or returned
     bool is_out() const { return !m_out_date.empty(); }

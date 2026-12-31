@@ -1831,6 +1831,8 @@ private:
     mmTextCtrl*   w_stone_ct       = nullptr;
     mmTextCtrl*   w_stone_text     = nullptr;
     mmTextCtrl*   w_stone_back     = nullptr;
+    wxComboBox*   w_stone_combo    = nullptr;
+    wxStaticText* w_stone_back_label = nullptr;
     wxTextCtrl*   w_notes_text     = nullptr;
     wxListCtrl*   w_att_list       = nullptr;
     wxButton*     w_att_open_btn   = nullptr;
@@ -2198,7 +2200,7 @@ void GoldPieceDialog::createControls(int64 id)
         w_how_choice, w_gold_choice, w_shop_combo, w_billing_combo, w_from_combo,
         w_gift_occasion, w_given_to_combo, w_give_occasion, w_out_to_combo, w_out_occasion,
         w_category_combo, w_owner_combo, w_qty_spin, w_metal_choice, w_purity_choice,
-        w_diamond_choice
+        w_diamond_choice, w_stone_combo
     }) {
         if (field)
             field->Bind(wxEVT_MOUSEWHEEL, &GoldPieceDialog::onWheel, this);
@@ -2622,18 +2624,12 @@ void GoldPieceDialog::createStoneBox()
     wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
     content->Add(row_sizer, wxSizerFlags().Expand());
 
-    // the weight and the cost of both are in the same rows
+    // the same rows for both
     wxBoxSizer* column = new wxBoxSizer(wxVERTICAL);
     row_sizer->Add(column, wxSizerFlags(1).Expand());
     add_heading(panel, column, _t("Diamond Details"));
     wxFlexGridSizer* grid = add_fields(column, 0);
-    add_label(panel, grid, _t("Weight (Carat)"));
-    w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
-    make_narrow(w_diamond_ct, 95);
-    add_label(panel, grid, _t("Cost"));
-    w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
-    make_narrow(w_diamond_text, 95);
-    add_label(panel, grid, _t("Type"));
+    add_label(panel, grid, _t("Diamond Type"));
     w_diamond_choice = new wxChoice(panel, wxID_ANY);
     // in the order of GoldPiece::DIAMOND; the first is blank
     for (int i = 0; i < GoldPiece::DIAMOND_SIZE; ++i)
@@ -2642,7 +2638,13 @@ void GoldPieceDialog::createStoneBox()
     make_narrow(w_diamond_choice, 95);
     mmToolTip(w_diamond_choice, _t("Leave it blank if there are no diamonds, or if you do not know it."));
     grid->Add(w_diamond_choice, g_flagsExpand);
-    add_label(panel, grid, _t("Est. Recovery"));
+    add_label(panel, grid, _t("Weight (Carat)"));
+    w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
+    make_narrow(w_diamond_ct, 95);
+    add_label(panel, grid, _t("Cost"));
+    w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
+    make_narrow(w_diamond_text, 95);
+    add_label(panel, grid, _t("Est. Diamond Recovery"));
     w_diamond_back = add_amount(panel, grid, currency_n, m_piece.m_diamond_recovery);
     make_narrow(w_diamond_back, 95);
     mmToolTip(w_diamond_back,
@@ -2656,12 +2658,22 @@ void GoldPieceDialog::createStoneBox()
     row_sizer->Add(column, wxSizerFlags(1).Expand());
     add_heading(panel, column, _t("Other Stone Details"));
     grid = add_fields(column, 0);
+    add_label(panel, grid, _t("Stone Type"));
+    w_stone_combo = add_combo(panel, grid, m_piece.m_stone_type, GoldPiece::stone_types());
+    make_narrow(w_stone_combo, 95);
+    mmToolTip(w_stone_combo, _t("Choose a type, or type a new one. It is then in the list the next time."));
     add_label(panel, grid, _t("Weight (Carat)"));
     w_stone_ct = add_number(panel, grid, m_piece.m_stone_ct, 3);
     make_narrow(w_stone_ct, 95);
     add_label(panel, grid, _t("Cost"));
     w_stone_text = add_amount(panel, grid, currency_n, m_piece.m_stone_cost);
     make_narrow(w_stone_text, 95);
+    add_label(panel, grid, _t("Est. Stone Recovery"));
+    w_stone_back = add_amount(panel, grid, currency_n, m_piece.m_stone_recovery);
+    make_narrow(w_stone_back, 95);
+    mmToolTip(w_stone_back,
+        _t("What you think the other stones would bring. It is only an estimate, and it does not change the value of the item in any total.")
+    );
 }
 
 // All files of the item are in one list, of its bill and others.
@@ -2892,14 +2904,8 @@ void GoldPieceDialog::createValueBox()
     w_metal_label = add_amount_row(panel, grid, _t("Current Metal Value"));
     w_back_label  = add_amount_row(panel, grid, _t("Est. Diamond Recovery"));
     mmToolTip(w_back_label, _t("It is entered with the details of the diamonds."));
-    add_label(panel, grid, _t("Other Stone Recovery"));
-    w_stone_back = add_amount(panel, grid,
-        CurrencyModel::instance().get_base_data_n(), m_piece.m_stone_recovery
-    );
-    make_narrow(w_stone_back, 110);
-    mmToolTip(w_stone_back,
-        _t("What you think the other stones would bring. It is only an estimate, and it does not change the value of the item in any total.")
-    );
+    w_stone_back_label = add_amount_row(panel, grid, _t("Est. Stone Recovery"));
+    mmToolTip(w_stone_back_label, _t("It is entered with the details of the other stones."));
     w_value_label = add_amount_row(panel, grid, _t("Value Today"));
     mmToolTip(w_value_label,
         _t("What the lists and the totals use: the metal, and the part of the cost of the stones that is set with the metal rates. The estimates here do not change it.")
@@ -2943,6 +2949,7 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_rate         = live(w_rate_text);
     piece.m_diamond_ct   = live(w_diamond_ct);
     piece.m_diamond_cost = live(w_diamond_text);
+    piece.m_stone_type   = clean(w_stone_combo);
     piece.m_stone_ct     = live(w_stone_ct);
     piece.m_stone_cost   = live(w_stone_text);
     piece.m_diamond_type = static_cast<GoldPiece::DIAMOND>(
@@ -3151,6 +3158,7 @@ void GoldPieceDialog::updateValue(const GoldPiece& piece, const GoldPiece::Bill&
     show_result(w_rate_label, gram_rate > 0, gram_rate);
     show_result(w_metal_label, has_metal && rate > 0, metal_value);
     show_result(w_back_label, piece.m_diamond_recovery > 0, piece.m_diamond_recovery);
+    show_result(w_stone_back_label, piece.m_stone_recovery > 0, piece.m_stone_recovery);
 
     // what it did cost, as in GoldPiece::cost()
     double cost = digitalCost();
@@ -3644,6 +3652,10 @@ bool GoldPieceDialog::save(GoldPiece& piece, int64 gold_id, double grams)
     }
     piece.m_category = GoldNames::known(GoldNames::TYPES, piece.m_category);
     piece.m_shop     = GoldNames::known(GoldNames::SHOPS, piece.m_shop);
+    const wxArrayString stone_a = GoldPiece::stone_types();
+    const int stone_i = stone_a.Index(piece.m_stone_type, false);
+    if (stone_i != wxNOT_FOUND)
+        piece.m_stone_type = stone_a[stone_i];
     for (wxString* name_n : {
         &piece.m_owner, &piece.m_billing_name, &piece.m_gift_from, &piece.m_given_to
     })

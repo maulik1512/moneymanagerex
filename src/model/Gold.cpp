@@ -498,6 +498,7 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     read_number("RATE",         piece.m_rate);
     read_number("DIAMOND_CT",   piece.m_diamond_ct);
     read_number("DIAMOND_COST", piece.m_diamond_cost);
+    read_text(  "STONE_TYPE",   piece.m_stone_type);
     read_number("STONE_CT",     piece.m_stone_ct);
     read_number("STONE_COST",   piece.m_stone_cost);
     wxString diamond;
@@ -661,6 +662,8 @@ bool GoldPiece::save() const
     write_number("RATE",         m_rate);
     write_number("DIAMOND_CT",   m_diamond_ct);
     write_number("DIAMOND_COST", m_diamond_cost);
+    if (!m_stone_type.empty())
+        write_text("STONE_TYPE", m_stone_type);
     write_number("STONE_CT",     m_stone_ct);
     write_number("STONE_COST",   m_stone_cost);
     if (m_diamond_type != DIAMOND_UNKNOWN)
@@ -1302,6 +1305,23 @@ static std::vector<GoldPiece> existing_pieces()
             piece_a.push_back(it.second);
     }
     return piece_a;
+}
+
+wxArrayString GoldPiece::stone_types()
+{
+    wxArrayString type_a;
+    type_a.Add(_t("Gemstone"));
+    type_a.Add(_t("American Diamond"));
+    type_a.Add(_t("Stone"));
+    type_a.Add(_t("Ruby"));
+    type_a.Add(_t("Other Stone"));
+    for (const GoldPiece& piece : existing_pieces()) {
+        if (!piece.m_stone_type.empty() &&
+            type_a.Index(piece.m_stone_type, false) == wxNOT_FOUND
+        )
+            type_a.Add(piece.m_stone_type);
+    }
+    return type_a;
 }
 
 wxArrayString GoldNames::find_all(KIND kind)
