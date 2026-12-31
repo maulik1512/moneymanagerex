@@ -1124,7 +1124,8 @@ static wxString gift_note(const GoldPiece& piece)
 static wxFlexGridSizer* add_grid(wxWindow* win, wxSizer* sizer, wxPanel*& panel)
 {
     panel = new wxPanel(win, wxID_STATIC);
-    sizer->Add(panel, wxSizerFlags(g_flagsV).Expand());
+    // without a border, so that the fields line up with those above
+    sizer->Add(panel, wxSizerFlags().Expand());
     wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 0, 0);
     grid->AddGrowableCol(1, 1);
     panel->SetSizer(grid);
@@ -1836,6 +1837,7 @@ private:
     mmTextCtrl*   w_stone_text     = nullptr;
     mmTextCtrl*   w_stone_back     = nullptr;
     wxComboBox*   w_stone_combo    = nullptr;
+    wxComboBox*   w_kept_combo     = nullptr;
     wxStaticText* w_stone_back_label = nullptr;
     wxTextCtrl*   w_notes_text     = nullptr;
     wxListCtrl*   w_att_list       = nullptr;
@@ -2200,7 +2202,7 @@ void GoldPieceDialog::createControls(int64 id)
         w_how_choice, w_gold_choice, w_shop_combo, w_billing_combo, w_from_combo,
         w_gift_occasion, w_given_to_combo, w_give_occasion, w_out_to_combo, w_out_occasion,
         w_category_combo, w_owner_combo, w_qty_spin, w_metal_choice, w_purity_choice,
-        w_diamond_choice, w_stone_combo
+        w_diamond_choice, w_stone_combo, w_kept_combo
     }) {
         if (field)
             field->Bind(wxEVT_MOUSEWHEEL, &GoldPieceDialog::onWheel, this);
@@ -2405,9 +2407,19 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
     wxPanel* panel = add_section(w_body, m_left_sizer, "1.  " + wxString(_t("Purchase Details")), content);
     wxFlexGridSizer* grid = add_fields(content, 0);
 
+    // the labels of all grids in this box get the same width
+    std::vector<wxStaticText*> label_a;
     w_date_label = add_label(panel, grid, _t("Purchase Date"));
+    label_a.push_back(w_date_label);
     w_date_picker = new mmDatePicker(panel, wxID_ANY);
-    grid->Add(w_date_picker->mmGetLayout(false));
+    wxBoxSizer* date_sizer = new wxBoxSizer(wxHORIZONTAL);
+    grid->Add(date_sizer, wxSizerFlags().Expand());
+    date_sizer->Add(w_date_picker->mmGetLayout(false), wxSizerFlags().CentreVertical());
+    // beside the date, because the window has no room for one more row
+    add_label(panel, date_sizer, _t("Where It's Kept"));
+    w_kept_combo = add_combo(panel, date_sizer, m_piece.m_kept_at, GoldPiece::places());
+    make_narrow(w_kept_combo, 95);
+    mmToolTip(w_kept_combo, _t("Choose a place, or type a new one, e.g., the bank and the number of the locker. It is then in the list the next time."));
     if (m_mode == MODE_EDIT) {
         mmDate date = m_asset_d.m_start_date;
         w_date_picker->setValue(date.dateTime());
@@ -2427,7 +2439,7 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
         show_result(add_result(panel, grid, _t("Cost of the Digital Gold")), true, digitalCost());
     }
     else {
-        add_label(panel, grid, _t("Purchase Type"));
+        label_a.push_back(add_label(panel, grid, _t("Purchase Type")));
         w_how_choice = new wxChoice(panel, wxID_ANY);
         w_how_choice->Append(_t("Bought"));
         w_how_choice->Append(_t("Gift Received or Inherited"));
@@ -2445,14 +2457,14 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
     }
 
     // a piece bought with a plan comes from its jeweller, see addPlanPayment()
-    add_label(panel, grid, _t("Shop / Jeweller"));
+    label_a.push_back(add_label(panel, grid, _t("Shop / Jeweller")));
     w_shop_combo = add_combo(panel, grid, m_piece.m_shop,
         GoldNames::find_all(GoldNames::SHOPS)
     );
     mmToolTip(w_shop_combo, _t("Choose a shop, or type a new one. It is then in the list the next time."));
-    add_label(panel, grid, _t("Bill Number"));
+    label_a.push_back(add_label(panel, grid, _t("Bill Number")));
     w_bill_no_text = add_text(panel, grid, m_piece.m_bill_no);
-    add_label(panel, grid, _t("Billing Name"));
+    label_a.push_back(add_label(panel, grid, _t("Billing Name")));
     w_billing_combo = add_combo(panel, grid, m_piece.m_billing_name,
         GoldNames::find_all(GoldNames::PERSONS)
     );
@@ -2463,19 +2475,19 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
     if (w_how_choice) {
         // a gift that was received
         wxFlexGridSizer* gift_grid = add_grid(panel, content, w_gift_panel);
-        add_label(w_gift_panel, gift_grid, _t("Gift From"));
+        label_a.push_back(add_label(w_gift_panel, gift_grid, _t("Gift From")));
         w_from_combo = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_from, person_a);
-        add_label(w_gift_panel, gift_grid, _t("Occasion"));
+        label_a.push_back(add_label(w_gift_panel, gift_grid, _t("Occasion")));
         w_gift_occasion = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_occasion, occasion_a);
 
         // bought for somebody
         wxFlexGridSizer* give_grid = add_grid(panel, content, w_give_panel);
         const bool is_give = m_piece.m_to_give;
-        add_label(w_give_panel, give_grid, _t("Given To"), true);
+        label_a.push_back(add_label(w_give_panel, give_grid, _t("Given To"), true));
         w_given_to_combo = add_combo(w_give_panel, give_grid,
             is_give ? m_piece.m_given_to : wxString(""), person_a
         );
-        add_label(w_give_panel, give_grid, _t("Occasion"));
+        label_a.push_back(add_label(w_give_panel, give_grid, _t("Occasion")));
         w_give_occasion = add_combo(w_give_panel, give_grid,
             is_give ? m_piece.m_given_occasion : wxString(""), occasion_a
         );
@@ -2483,14 +2495,25 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
 
     if (m_piece.is_out() && m_piece.m_given) {
         wxFlexGridSizer* out_grid = add_grid(panel, content, w_out_panel);
-        add_label(w_out_panel, out_grid, _t("Given To"), true);
+        label_a.push_back(add_label(w_out_panel, out_grid, _t("Given To"), true));
         w_out_to_combo = add_combo(w_out_panel, out_grid, m_piece.m_given_to, person_a);
-        add_label(w_out_panel, out_grid, _t("Occasion"));
+        label_a.push_back(add_label(w_out_panel, out_grid, _t("Occasion")));
         w_out_occasion = add_combo(w_out_panel, out_grid, m_piece.m_given_occasion, occasion_a);
-        w_out_date_picker = add_date(w_out_panel, out_grid, _t("Date Given"));
+        label_a.push_back(add_label(w_out_panel, out_grid, _t("Date Given")));
+        w_out_date_picker = new mmDatePicker(w_out_panel, wxID_ANY);
+        out_grid->Add(w_out_date_picker->mmGetLayout(false));
         mmDate out_date = mmDate(m_piece.m_out_date);
         w_out_date_picker->setValue(out_date.dateTime());
     }
+
+    // the other text of the first label, see updateHow()
+    int width = w_date_label->GetTextExtent(_t("Date Received")).x;
+    if (m_mode != MODE_MINT && m_piece.m_is_minted)
+        width = std::max(width, w_date_label->GetTextExtent(_t("Cost of the Digital Gold")).x);
+    for (const wxStaticText* label : label_a)
+        width = std::max(width, label->GetBestSize().x);
+    for (wxStaticText* label : label_a)
+        label->SetMinSize(wxSize(width, -1));
 }
 
 void GoldPieceDialog::createPieceBox()
@@ -2546,7 +2569,7 @@ void GoldPieceDialog::createPieceBox()
     w_gross_text = add_grams(panel, grid, m_piece.m_gross);
     make_narrow(w_gross_text, 105);
     mmToolTip(w_gross_text, _t("The whole piece, with its stones"));
-    add_label(panel, grid, _t("Net Metal Weight (g)"), true);
+    add_label(panel, grid, _t("Net Weight (g)"), true);
     w_weight_text = add_grams(panel, grid, m_piece.m_weight);
     make_narrow(w_weight_text, 105);
     mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. Its value is worked out from it."));
@@ -2925,6 +2948,7 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_gross        = live(w_gross_text);
     piece.m_category     = clean(w_category_combo);
     piece.m_owner        = clean(w_owner_combo);
+    piece.m_kept_at      = clean(w_kept_combo);
     piece.m_is_gift      = is_gift();
     piece.m_shop         = clean(w_shop_combo);
     piece.m_bill_no      = clean(w_bill_no_text);
@@ -3673,10 +3697,14 @@ bool GoldPieceDialog::save(GoldPiece& piece, int64 gold_id, double grams)
     }
     piece.m_category = GoldNames::known(GoldNames::TYPES, piece.m_category);
     piece.m_shop     = GoldNames::known(GoldNames::SHOPS, piece.m_shop);
-    const wxArrayString stone_a = GoldPiece::stone_types();
-    const int stone_i = stone_a.Index(piece.m_stone_type, false);
-    if (stone_i != wxNOT_FOUND)
-        piece.m_stone_type = stone_a[stone_i];
+    // as it is in the list, with its upper and lower case letters
+    auto listed = [](const wxArrayString& text_a, wxString& text) {
+        const int i = text_a.Index(text, false);
+        if (i != wxNOT_FOUND)
+            text = text_a[i];
+    };
+    listed(GoldPiece::stone_types(), piece.m_stone_type);
+    listed(GoldPiece::places(), piece.m_kept_at);
     for (wxString* name_n : {
         &piece.m_owner, &piece.m_billing_name, &piece.m_gift_from, &piece.m_given_to
     })

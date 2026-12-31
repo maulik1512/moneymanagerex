@@ -973,7 +973,7 @@ static std::vector<wxString> search_texts(const AssetData& asset_d, const GoldPi
     std::vector<wxString> text_a;
     for (const wxString* text_n : {
         &asset_d.m_name, &asset_d.m_notes, &piece.m_category, &piece.m_shop,
-        &piece.m_bill_no, &piece.m_billing_name, &piece.m_owner,
+        &piece.m_bill_no, &piece.m_billing_name, &piece.m_owner, &piece.m_kept_at,
         &piece.m_given_to, &piece.m_given_occasion
     }) {
         if (!text_n->empty())

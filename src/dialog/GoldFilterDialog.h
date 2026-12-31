@@ -46,11 +46,14 @@ struct GoldFilter
     wxString type;
     bool     has_shop   = false;
     wxString shop;
+    bool     has_kept   = false;
+    wxString kept;                      // where it is kept
     bool     has_status = false;
     STATUS   status     = STATUS_IN_STOCK;
 
     bool is_on() const {
-        return has_date || has_metal || has_purity || has_type || has_shop || has_status;
+        return has_date || has_metal || has_purity || has_type || has_shop || has_kept ||
+            has_status;
     }
     void set_range(const mmDateRange2::Range& new_range);
     void set_dates(const mmDateN& new_start_n, const mmDateN& new_end_n);
@@ -81,8 +84,9 @@ private:
     std::vector<wxString> m_purity_a;
     std::vector<wxString> m_type_a;
     std::vector<wxString> m_shop_a;
+    std::vector<wxString> m_kept_a;
 
-    Line m_metal, m_date, m_purity, m_type, m_shop, m_status;
+    Line m_metal, m_date, m_purity, m_type, m_shop, m_kept, m_status;
     wxDatePickerCtrl* w_start_date = nullptr;
     wxDatePickerCtrl* w_end_date   = nullptr;
 

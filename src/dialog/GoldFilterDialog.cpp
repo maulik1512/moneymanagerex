@@ -80,6 +80,8 @@ bool GoldFilter::accepts(const AssetData& asset_d, const GoldPiece& piece) const
         return false;
     if (has_shop && piece.m_shop.CmpNoCase(shop) != 0)
         return false;
+    if (has_kept && piece.m_kept_at.CmpNoCase(kept) != 0)
+        return false;
     if (has_status && piece.is_out() != (status == STATUS_GONE))
         return false;
     return true;
@@ -109,6 +111,8 @@ const wxString GoldFilter::text() const
         add(_t("Jewellery Type"), value_name(type));
     if (has_shop)
         add(_t("Shop"), value_name(shop));
+    if (has_kept)
+        add(_t("Where It's Kept"), value_name(kept));
     if (has_status)
         add(_t("Status"), status_name(status));
     return text;
@@ -213,6 +217,7 @@ void GoldFilterDialog::loadValues()
             continue;
         m_type_a.push_back(piece.m_category);
         m_shop_a.push_back(piece.m_shop);
+        m_kept_a.push_back(piece.m_kept_at);
         // what has no purity is the last
         purity_a.push_back({
             piece.purity() > 0 ? piece.purity_order() : -1.0e9, piece.purity_name()
@@ -220,6 +225,7 @@ void GoldFilterDialog::loadValues()
     }
     sort_values(m_type_a);
     sort_values(m_shop_a);
+    sort_values(m_kept_a);
 
     std::sort(purity_a.begin(), purity_a.end(), [](const auto& x, const auto& y) {
         return x.first > y.first;
@@ -331,6 +337,10 @@ void GoldFilterDialog::createControls()
     m_shop = addLine(panel, grid, _t("Shop"),
         value_names(m_shop_a), shop_i, m_filter.has_shop
     );
+    const int kept_i = value_index(m_kept_a, m_filter.kept, m_filter.has_kept);
+    m_kept = addLine(panel, grid, _t("Where It's Kept"),
+        value_names(m_kept_a), kept_i, m_filter.has_kept
+    );
     m_status = addLine(panel, grid, _t("Status"), {
         GoldFilter::status_name(GoldFilter::STATUS_IN_STOCK),
         GoldFilter::status_name(GoldFilter::STATUS_GONE)
@@ -355,7 +365,7 @@ void GoldFilterDialog::createControls()
 
 void GoldFilterDialog::enableControls()
 {
-    for (const Line& line : { m_metal, m_date, m_purity, m_type, m_shop, m_status })
+    for (const Line& line : { m_metal, m_date, m_purity, m_type, m_shop, m_kept, m_status })
         line.w_choice->Enable(line.w_check->GetValue());
     w_start_date->Enable(m_date.w_check->GetValue());
     w_end_date->Enable(m_date.w_check->GetValue());
@@ -388,7 +398,7 @@ void GoldFilterDialog::onDatePicked(bool is_start)
 
 void GoldFilterDialog::onReset()
 {
-    for (const Line& line : { m_metal, m_date, m_purity, m_type, m_shop, m_status })
+    for (const Line& line : { m_metal, m_date, m_purity, m_type, m_shop, m_kept, m_status })
         line.w_check->SetValue(false);
     enableControls();
 }
@@ -406,6 +416,7 @@ void GoldFilterDialog::onOk()
     m_filter.has_purity = read(m_purity, m_purity_a, m_filter.purity);
     m_filter.has_type   = read(m_type, m_type_a, m_filter.type);
     m_filter.has_shop   = read(m_shop, m_shop_a, m_filter.shop);
+    m_filter.has_kept   = read(m_kept, m_kept_a, m_filter.kept);
 
     m_filter.has_metal = m_metal.w_check->GetValue();
     m_filter.metal     = std::max(m_metal.w_choice->GetSelection(), 0);

@@ -205,6 +205,7 @@ struct GoldPiece
     double   m_fineness    = 0.0;    // the other metals: parts per 1000
     wxString m_category;             // necklace, ring, etc.
     wxString m_owner;                // the person it belongs to
+    wxString m_kept_at;              // home, locker, etc.; it stays when it is sold or given
     // From an earlier version, if there is no bill and no payment. It was not paid
     // from an account. When the piece is edited, it becomes the total of the bill.
     double   m_typed_cost  = 0.0;
@@ -294,6 +295,8 @@ struct GoldPiece
     static auto diamond_name(DIAMOND type) -> const wxString;
     // the usual types of other stones, and those of all pieces
     static auto stone_types() -> wxArrayString;
+    // the usual places where jewellery is kept, and those of all pieces
+    static auto places() -> wxArrayString;
 
     // what was sold, given, exchanged or returned
     bool is_out() const { return !m_out_date.empty(); }

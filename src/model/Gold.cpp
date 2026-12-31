@@ -493,6 +493,7 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     }
     read_text(  "CATEGORY",     piece.m_category);
     read_text(  "OWNER",        piece.m_owner);
+    read_text(  "KEPT_AT",      piece.m_kept_at);
     read_number("COST",         piece.m_typed_cost);
     read_text(  "OUT",          piece.m_out_date);
     read_text(  "SHOP",         piece.m_shop);
@@ -661,6 +662,8 @@ bool GoldPiece::save() const
     }
     write_text(  "CATEGORY",     m_category);
     write_text(  "OWNER",        m_owner);
+    if (!m_kept_at.empty())
+        write_text("KEPT_AT", m_kept_at);
     write_number("COST",         m_typed_cost);
     write_text(  "OUT",          m_out_date);
     write_text(  "SHOP",         m_shop);
@@ -1351,6 +1354,27 @@ static std::vector<GoldPiece> existing_pieces()
     return piece_a;
 }
 
+// Add the texts that are used in a field of the pieces.
+static wxArrayString with_used(wxArrayString text_a, wxString GoldPiece::* field)
+{
+    for (const GoldPiece& piece : existing_pieces()) {
+        const wxString& text = piece.*field;
+        if (!text.empty() && text_a.Index(text, false) == wxNOT_FOUND)
+            text_a.Add(text);
+    }
+    return text_a;
+}
+
+wxArrayString GoldPiece::places()
+{
+    wxArrayString place_a;
+    place_a.Add(_t("Home"));
+    place_a.Add(_t("Locker"));
+    place_a.Add(_t("Being Worn"));
+    place_a.Add(_t("Other"));
+    return with_used(place_a, &GoldPiece::m_kept_at);
+}
+
 wxArrayString GoldPiece::stone_types()
 {
     wxArrayString type_a;
@@ -1359,13 +1383,7 @@ wxArrayString GoldPiece::stone_types()
     type_a.Add(_t("Stone"));
     type_a.Add(_t("Ruby"));
     type_a.Add(_t("Other Stone"));
-    for (const GoldPiece& piece : existing_pieces()) {
-        if (!piece.m_stone_type.empty() &&
-            type_a.Index(piece.m_stone_type, false) == wxNOT_FOUND
-        )
-            type_a.Add(piece.m_stone_type);
-    }
-    return type_a;
+    return with_used(type_a, &GoldPiece::m_stone_type);
 }
 
 wxArrayString GoldNames::find_all(KIND kind)

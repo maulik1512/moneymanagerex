@@ -90,7 +90,7 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
         { _t("Metal Value"), 15 }, { _t("Stone Value"), 14 }, { _t("Value Today"), 15 },
         { _t("Gain/Loss"), 14 }, { _t("Gain/Loss %"), 11 }, { _t("Status"), 18 },
         { _t("Shop Balance"), 14 }, { _t("Notes"), 40 },
-        { _t("Belongs To"), 16 }, { _t("Billing Name"), 16 },
+        { _t("Belongs To"), 16 }, { _t("Where It's Kept"), 18 }, { _t("Billing Name"), 16 },
         { _t("Bill No."), 16 }, { _t("Rate per Gram"), 13 },
         { _t("Diamond Type"), 12 }, { _t("Diamonds (Carat)"), 11 }, { _t("Diamond Cost"), 14 },
         { _t("Est. Diamond Recovery"), 14 },
@@ -131,7 +131,8 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
                 f.base > 0 ? f.gain / f.base : 0.0, f.has_gain && f.base > 0
             ),
             mmXlsx::text(piece.status_name()), money(f.melted_left), mmXlsx::text(asset_d.m_notes),
-            mmXlsx::text(piece.m_owner), mmXlsx::text(piece.m_billing_name),
+            mmXlsx::text(piece.m_owner), mmXlsx::text(piece.m_kept_at),
+            mmXlsx::text(piece.m_billing_name),
             mmXlsx::text(piece.m_bill_no), money(piece.m_rate),
             mmXlsx::text(GoldPiece::diamond_name(piece.m_diamond_type)),
             grams(piece.m_diamond_ct), money(piece.m_diamond_cost),
