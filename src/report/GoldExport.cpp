@@ -113,7 +113,7 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
         totals.add(piece, f);
         const bool is_out = piece.is_out();
         const double metal = is_out ? 0.0 : piece.metal_value(piece.rate_on(today));
-        const double stones = is_out ? 0.0 : piece.stone_value(b);
+        const double stones = is_out ? 0.0 : piece.stone_value();
 
         SheetRow row;
         row.id     = asset_d.m_id;

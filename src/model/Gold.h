@@ -224,8 +224,8 @@ struct GoldPiece
     double   m_stone_ct     = 0.0;
     double   m_stone_cost   = 0.0;
     DIAMOND  m_diamond_type = DIAMOND_UNKNOWN;
-    // What the user thinks that the stones would bring today. They are only shown
-    // where the piece is edited, and they never count in a value or a total.
+    // What the user thinks that the stones would bring today. Only this counts for
+    // them in the value of the piece; what they did cost does not.
     double   m_diamond_recovery = 0.0;
     double   m_stone_recovery   = 0.0;
     double   m_making       = 0.0;
@@ -328,9 +328,8 @@ struct GoldPiece
     // the rate of its own metal; 0 if there is none until this date
     double rate_on(const mmDate& date) const { return GoldRate::on(date, m_metal); }
     double metal_value(double pure_rate) const { return pure_grams() * pure_rate; }
-    // the cost of the stones, or the part of it that they count for
-    double stone_value() const { return stone_value(bill()); }
-    double stone_value(const Bill& b) const { return b.stones * stone_resale() / 100.0; }
+    // 0 if no recovery was entered, also if the stones have a cost
+    double stone_value() const { return m_diamond_recovery + m_stone_recovery; }
     // The cost, also after it was sold: the total of the bill, or else what was
     // paid. The round off is taken off, because it was never spent. A piece made of digital gold costs what those grams did cost, and
     // the charges. A gift has no cost.
@@ -342,7 +341,7 @@ struct GoldPiece
     // the amounts that were typed for gold and stones, or for all; 0 if unknown.
     double received_value(const Bill& b) const;
     // the value on the day it was given; 0 if there was no rate of its metal
-    double given_value(const Bill& b) const;
+    double given_value() const;
     auto figures(const AssetData& asset_d) const -> Figures;
     // the occasions of all gifts
     static auto occasions() -> wxArrayString;
@@ -351,12 +350,9 @@ struct GoldPiece
     // there is a piece of this metal
     static bool has_metal(Metal::ID metal);
 
-    // the percentage of the cost that stones count for; one setting for all
-    static int stone_resale();
-    static bool save_stone_resale(int percent);
-
-    // What the asset counts in all totals on a date: the value of its gold and
-    // stones, or what the shop still owes for it; less what is still to be paid.
+    // What the asset counts in all totals on a date: the value of its metal and
+    // the recovery of its stones, or what the shop still owes for it; less what is
+    // still to be paid.
     // trx_a: the transactions of the asset until that date.
     static void apply_value(
         const AssetData& asset_d, const mmDate& date, const TrxModel::DataA& trx_a,

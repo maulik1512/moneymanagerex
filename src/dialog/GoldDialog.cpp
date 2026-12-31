@@ -1903,7 +1903,6 @@ private:
     wxStaticText* w_metal_label    = nullptr;
     wxStaticText* w_back_label     = nullptr;
     wxStaticText* w_value_label    = nullptr;
-    wxStaticText* w_recovery_label = nullptr;
     wxStaticText* w_own_cost_label = nullptr;
     wxStaticText* w_own_hint_label = nullptr;
 
@@ -2648,7 +2647,7 @@ void GoldPieceDialog::createStoneBox()
     w_diamond_back = add_amount(panel, grid, currency_n, m_piece.m_diamond_recovery);
     make_narrow(w_diamond_back, 95);
     mmToolTip(w_diamond_back,
-        _t("What you think the diamonds would bring if you sold them. It is only an estimate for the last box. It does not change the value of the item in any total.")
+        _t("What you think the diamonds would bring if you sold them. It is a part of the value today, in all lists and totals. If it is blank, the diamonds count as nothing.")
     );
 
     row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
@@ -2672,7 +2671,7 @@ void GoldPieceDialog::createStoneBox()
     w_stone_back = add_amount(panel, grid, currency_n, m_piece.m_stone_recovery);
     make_narrow(w_stone_back, 95);
     mmToolTip(w_stone_back,
-        _t("What you think the other stones would bring. It is only an estimate, and it does not change the value of the item in any total.")
+        _t("What you think the other stones would bring. It is a part of the value today, in all lists and totals. If it is blank, these stones count as nothing.")
     );
 }
 
@@ -2896,7 +2895,10 @@ void GoldPieceDialog::createValueBox()
     wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
     content->Add(row_sizer, wxSizerFlags().Expand());
 
-    wxFlexGridSizer* grid = add_fields(row_sizer, 1);
+    // the lines that add up to the value today
+    wxBoxSizer* value_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(value_sizer, wxSizerFlags(1).Expand());
+    wxFlexGridSizer* grid = add_fields(value_sizer, 0);
     w_rate_label = add_amount_row(panel, grid, _t("Current Rate per Gram"));
     mmToolTip(w_rate_label,
         _t("Today's rate for the purity of this item. It comes from the rates of the pure metals; change them with the button on the Jewellery page.")
@@ -2906,9 +2908,11 @@ void GoldPieceDialog::createValueBox()
     mmToolTip(w_back_label, _t("It is entered with the details of the diamonds."));
     w_stone_back_label = add_amount_row(panel, grid, _t("Est. Stone Recovery"));
     mmToolTip(w_stone_back_label, _t("It is entered with the details of the other stones."));
-    w_value_label = add_amount_row(panel, grid, _t("Value Today"));
+    wxPanel* sum_panel = nullptr;
+    w_value_label = add_sum_row(panel, value_sizer, _t("Value Today"), sum_panel);
+    m_colour_a.push_back({ sum_panel, wxColour(217, 247, 208) });
     mmToolTip(w_value_label,
-        _t("What the lists and the totals use: the metal, and the part of the cost of the stones that is set with the metal rates. The estimates here do not change it.")
+        _t("The metal value and the estimated recovery of the diamonds and other stones. The lists and the totals use it too. What the stones did cost is not a part of it.")
     );
 
     row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
@@ -2916,9 +2920,6 @@ void GoldPieceDialog::createValueBox()
     ), wxSizerFlags().Expand().Border(wxALL, 5));
     wxBoxSizer* sum_sizer = new wxBoxSizer(wxVERTICAL);
     row_sizer->Add(sum_sizer, wxSizerFlags(1).Expand());
-    wxPanel* sum_panel = nullptr;
-    w_recovery_label = add_sum_row(panel, sum_sizer, _t("Total Est. Recovery"), sum_panel);
-    m_colour_a.push_back({ sum_panel, wxColour(217, 247, 208) });
     w_own_cost_label = add_sum_row(panel, sum_sizer, _t("Net Est. Ownership Cost"), sum_panel);
     m_colour_a.push_back({ sum_panel, wxColour(227, 216, 252) });
     w_own_hint_label = new wxStaticText(panel, wxID_STATIC, "",
@@ -3172,24 +3173,22 @@ void GoldPieceDialog::updateValue(const GoldPiece& piece, const GoldPiece::Bill&
                 cost += payment.amount;
         }
     }
-    const double recovery = metal_value + piece.m_diamond_recovery + piece.m_stone_recovery;
+    // the same as in GoldPiece::apply_value()
+    const double value = metal_value + piece.stone_value();
     // without a rate of its metal, nothing can be said
-    const bool is_known = (!has_metal || rate > 0) && recovery > 0;
+    const bool is_known = has_metal ? rate > 0 : (b.stones > 0 || piece.stone_value() > 0);
     const bool has_cost = is_known && cost > 0;
-    show_result(w_recovery_label, is_known, recovery);
-    show_result(w_own_cost_label, has_cost, cost - recovery);
-    const wxString hint = (has_cost && cost < recovery)
+    show_result(w_own_cost_label, has_cost, cost - value);
+    const wxString hint = (has_cost && cost < value)
         ? _t("Below zero: it may bring more than it did cost.")
-        : _t("Purchase cost - est. recovery. These are only estimates.");
+        : _t("Purchase cost - value today. This is only an estimate.");
     if (w_own_hint_label->GetLabelText() != hint)
         w_own_hint_label->SetLabelText(hint);
 
-    if (piece.pure_grams() > 0 && rate <= 0)
+    if (has_metal && rate <= 0)
         set_result(w_value_label, _t("No rate yet"));
     else
-        show_result(w_value_label, piece.pure_grams() > 0 || b.stones > 0,
-            piece.metal_value(rate) + piece.stone_value(b)
-        );
+        show_result(w_value_label, is_known, value);
 }
 
 double GoldPieceDialog::sum(
@@ -4332,13 +4331,10 @@ private:
     wxStaticText* w_unit_label  = nullptr;
     wxListCtrl*   w_list        = nullptr;
     wxButton*     w_delete_btn  = nullptr;
-    wxSpinCtrl*   w_resale_spin = nullptr;
 
 public:
     explicit GoldRateDialog(wxWindow* parent_win);
     bool is_changed() const { return m_changed; }
-    // after the dialog was closed
-    void saveResale();
 
 private:
     auto metal() const -> Metal::ID;
@@ -4399,16 +4395,6 @@ GoldRateDialog::GoldRateDialog(wxWindow* parent_win)
     wxButton* add_btn = new wxButton(box.frame, wxID_ANY, _t("&Add "));
     mmToolTip(add_btn, _t("Save the rate of this date"));
     btn_sizer->Add(add_btn, g_flagsH);
-
-    const Box stone_box = add_box(this, GetSizer(), _t("Diamonds and Other Stones"));
-    add_label(stone_box.panel, stone_box.grid, _t("Resale Value (% of Cost)"));
-    w_resale_spin = new wxSpinCtrl(stone_box.panel, wxID_ANY, "",
-        wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 100, GoldPiece::stone_resale()
-    );
-    mmToolTip(w_resale_spin,
-        _t("How much of the cost of the stones counts in the value of your jewellery today")
-    );
-    stone_box.grid->Add(w_resale_spin, g_flagsExpand);
 
     GetSizer()->Add(new wxStaticLine(this, wxID_ANY), 0, wxEXPAND | wxALL, 1);
     GetSizer()->Add(
@@ -4478,17 +4464,6 @@ void GoldRateDialog::updateUnit()
             CurrencyModel::instance().toCurrency(rate * 1000.0)
         )
     );
-}
-
-void GoldRateDialog::saveResale()
-{
-    const int percent = w_resale_spin->GetValue();
-    if (percent == GoldPiece::stone_resale())
-        return;
-    begin_save();
-    if (!end_save(GoldPiece::save_stone_resale(percent)))
-        return save_failed(this);
-    m_changed = true;
 }
 
 void GoldRateDialog::fillList()
@@ -4903,7 +4878,6 @@ bool run_gold_action(wxWindow* win, GoldAction action, int64 id)
     case GoldAction::RATE: {
         GoldRateDialog dlg(win);
         dlg.ShowModal();
-        dlg.saveResale();
         return dlg.is_changed();
     }
     default:

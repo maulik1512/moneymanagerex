@@ -32,7 +32,6 @@
 
 static const wxString s_digital_prefix = "DIGITAL_GOLD_";
 static const wxString s_piece_prefix   = "GOLD_PIECE_";
-static const wxString s_resale_key     = "GOLD_STONE_RESALE";
 static const wxString s_types_key      = "GOLD_TYPES";
 static const wxString s_shops_key      = "GOLD_SHOPS";
 static const wxString s_persons_key    = "GOLD_PERSONS";
@@ -788,19 +787,6 @@ GoldPiece::Bill GoldPiece::bill() const
     return b;
 }
 
-int GoldPiece::stone_resale()
-{
-    const wxString value = GoldInfo::get(s_resale_key);
-    const int percent = (!value.empty() && value.IsNumber()) ? wxAtoi(value) : 100;
-    return std::clamp(percent, 0, 100);
-}
-
-bool GoldPiece::save_stone_resale(int percent)
-{
-    InfoModel::instance().saveInt(s_resale_key, percent);
-    return stone_resale() == percent;
-}
-
 void GoldPiece::apply_value(
     const AssetData& asset_d, const mmDate& date, const TrxModel::DataA& trx_a,
     std::pair<double, double>& value
@@ -837,7 +823,7 @@ void GoldPiece::apply_value(
     if (received > 0)
         value = { received, received };
 
-    const double stones = piece.stone_value(b);
+    const double stones = piece.stone_value();
     if (piece.pure_grams() > 0) {
         const double rate = piece.rate_on(date);
         if (rate > 0)
@@ -845,7 +831,8 @@ void GoldPiece::apply_value(
         else if (piece.m_is_gift && value.second == 0.0)
             value.second = stones;
     }
-    else if (b.stones > 0)
+    // the cost of the stones is not their value, also if there is no metal
+    else if (b.stones > 0 || stones > 0)
         value.second = stones;
 
     value.first  -= due;
@@ -904,14 +891,14 @@ double GoldPiece::received_value(const Bill& b) const
     return m_gift_value;
 }
 
-double GoldPiece::given_value(const Bill& b) const
+double GoldPiece::given_value() const
 {
     if (!is_out())
         return 0.0;
     const double rate = rate_on(mmDate(m_out_date));
     if (pure_grams() > 0 && rate <= 0)
         return 0.0;
-    return metal_value(rate) + stone_value(b);
+    return metal_value(rate) + stone_value();
 }
 
 GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
@@ -947,7 +934,7 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     else if (m_is_melted)
         f.value = m_melt_value;
     else if (is_given())
-        f.value = given_value(f.bill);
+        f.value = given_value();
     else if (is_out())
         f.value = f.linked.received;
     else
