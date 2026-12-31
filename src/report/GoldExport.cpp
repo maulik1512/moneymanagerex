@@ -113,7 +113,7 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
         totals.add(piece, f);
         const bool is_out = piece.is_out();
         const double metal = is_out ? 0.0 : piece.metal_value(piece.rate_on(today));
-        const double stones = is_out ? 0.0 : piece.stone_value();
+        const double stones = is_out ? 0.0 : piece.stone_value(b);
 
         SheetRow row;
         row.id     = asset_d.m_id;
@@ -135,10 +135,10 @@ static mmXlsx::Sheet jewellery_sheet(JewelleryTotals& totals)
             mmXlsx::text(piece.m_bill_no), money(piece.m_rate),
             mmXlsx::text(GoldPiece::diamond_name(piece.m_diamond_type)),
             grams(piece.m_diamond_ct), money(piece.m_diamond_cost),
-            money(piece.m_diamond_recovery),
+            money(is_out ? piece.m_diamond_recovery : piece.diamond_recovery(b)),
             mmXlsx::text(piece.m_stone_type),
             grams(piece.m_stone_ct), money(piece.m_stone_cost),
-            money(piece.m_stone_recovery),
+            money(is_out ? piece.m_stone_recovery : piece.stone_recovery(b)),
             money(piece.m_making), money(piece.m_extra),
             money(b.has_parts ? b.discount : piece.m_discount),
             // it has a value also if nothing was entered

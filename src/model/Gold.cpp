@@ -32,6 +32,10 @@
 
 static const wxString s_digital_prefix = "DIGITAL_GOLD_";
 static const wxString s_piece_prefix   = "GOLD_PIECE_";
+// of an earlier version, for all stones; the others are used when they exist
+static const wxString s_resale_key     = "GOLD_STONE_RESALE";
+static const wxString s_diamond_key    = "GOLD_DIAMOND_RECOVERY";
+static const wxString s_stone_key      = "GOLD_OTHER_STONE_RECOVERY";
 static const wxString s_types_key      = "GOLD_TYPES";
 static const wxString s_shops_key      = "GOLD_SHOPS";
 static const wxString s_persons_key    = "GOLD_PERSONS";
@@ -504,6 +508,12 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     read_text(  "DIAMOND_TYPE", diamond);
     piece.m_diamond_type = (diamond == "LAB") ? GoldPiece::DIAMOND_LAB :
         (diamond == "NATURAL") ? GoldPiece::DIAMOND_NATURAL : GoldPiece::DIAMOND_UNKNOWN;
+    // only if it was typed
+    auto has_number = [&j_doc](const char* key) {
+        return j_doc.HasMember(key) && j_doc[key].IsNumber();
+    };
+    piece.m_has_diamond_recovery = has_number("DIAMOND_RECOVERY");
+    piece.m_has_stone_recovery   = has_number("STONE_RECOVERY");
     read_number("DIAMOND_RECOVERY", piece.m_diamond_recovery);
     read_number("STONE_RECOVERY",   piece.m_stone_recovery);
     read_number("MAKING",       piece.m_making);
@@ -512,8 +522,7 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     read_number("GST",          piece.m_gst);
     read_number("PRICE",        piece.m_price);
     read_number("TOTAL",        piece.m_total);
-    piece.m_has_bill_round =
-        j_doc.HasMember("BILL_ROUND_OFF") && j_doc["BILL_ROUND_OFF"].IsNumber();
+    piece.m_has_bill_round = has_number("BILL_ROUND_OFF");
     read_number("BILL_ROUND_OFF", piece.m_bill_round);
     read_number("OLD_GOLD",     piece.m_old_gold);
     if (j_doc.HasMember("GIVEN") && j_doc["GIVEN"].IsBool())
@@ -667,9 +676,9 @@ bool GoldPiece::save() const
     write_number("STONE_COST",   m_stone_cost);
     if (m_diamond_type != DIAMOND_UNKNOWN)
         write_text("DIAMOND_TYPE", m_diamond_type == DIAMOND_LAB ? "LAB" : "NATURAL");
-    if (m_diamond_recovery > 0)
+    if (m_has_diamond_recovery)
         write_number("DIAMOND_RECOVERY", m_diamond_recovery);
-    if (m_stone_recovery > 0)
+    if (m_has_stone_recovery)
         write_number("STONE_RECOVERY", m_stone_recovery);
     write_number("MAKING",       m_making);
     write_number("EXTRA",        m_extra);
@@ -787,6 +796,49 @@ GoldPiece::Bill GoldPiece::bill() const
     return b;
 }
 
+int GoldPiece::recovery_percent(bool is_diamond)
+{
+    wxString value = GoldInfo::get(is_diamond ? s_diamond_key : s_stone_key);
+    if (value.empty())
+        value = GoldInfo::get(s_resale_key);
+    const int percent = (!value.empty() && value.IsNumber()) ? wxAtoi(value) : 100;
+    return std::clamp(percent, 0, 100);
+}
+
+bool GoldPiece::save_recovery_percent(bool is_diamond, int percent)
+{
+    InfoModel::instance().saveInt(is_diamond ? s_diamond_key : s_stone_key, percent);
+    return recovery_percent(is_diamond) == percent;
+}
+
+std::pair<double, double> GoldPiece::stone_costs(const Bill& b) const
+{
+    if (m_diamond_cost + m_stone_cost > 0 || b.stones <= 0)
+        return { m_diamond_cost, m_stone_cost };
+    // it is not known what the stones are, unless there are only diamonds
+    const bool is_diamond = m_stone_ct <= 0 && m_stone_recovery <= 0 &&
+        (m_diamond_ct > 0 || m_diamond_type != DIAMOND_UNKNOWN || m_diamond_recovery > 0);
+    return is_diamond ? std::make_pair(b.stones, 0.0) : std::make_pair(0.0, b.stones);
+}
+
+// to two decimals, as it is shown
+static double part_of(double cost, int percent)
+{
+    return std::round(cost * percent) / 100.0;
+}
+
+double GoldPiece::diamond_recovery(const Bill& b) const
+{
+    return m_has_diamond_recovery
+        ? m_diamond_recovery : part_of(stone_costs(b).first, recovery_percent(true));
+}
+
+double GoldPiece::stone_recovery(const Bill& b) const
+{
+    return m_has_stone_recovery
+        ? m_stone_recovery : part_of(stone_costs(b).second, recovery_percent(false));
+}
+
 void GoldPiece::apply_value(
     const AssetData& asset_d, const mmDate& date, const TrxModel::DataA& trx_a,
     std::pair<double, double>& value
@@ -823,7 +875,7 @@ void GoldPiece::apply_value(
     if (received > 0)
         value = { received, received };
 
-    const double stones = piece.stone_value();
+    const double stones = piece.stone_value(b);
     if (piece.pure_grams() > 0) {
         const double rate = piece.rate_on(date);
         if (rate > 0)
@@ -831,7 +883,6 @@ void GoldPiece::apply_value(
         else if (piece.m_is_gift && value.second == 0.0)
             value.second = stones;
     }
-    // the cost of the stones is not their value, also if there is no metal
     else if (b.stones > 0 || stones > 0)
         value.second = stones;
 
@@ -891,14 +942,14 @@ double GoldPiece::received_value(const Bill& b) const
     return m_gift_value;
 }
 
-double GoldPiece::given_value() const
+double GoldPiece::given_value(const Bill& b) const
 {
     if (!is_out())
         return 0.0;
     const double rate = rate_on(mmDate(m_out_date));
     if (pure_grams() > 0 && rate <= 0)
         return 0.0;
-    return metal_value(rate) + stone_value();
+    return metal_value(rate) + stone_value(b);
 }
 
 GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
@@ -934,7 +985,7 @@ GoldPiece::Figures GoldPiece::figures(const AssetData& asset_d) const
     else if (m_is_melted)
         f.value = m_melt_value;
     else if (is_given())
-        f.value = given_value();
+        f.value = given_value(f.bill);
     else if (is_out())
         f.value = f.linked.received;
     else

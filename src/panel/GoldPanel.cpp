@@ -236,7 +236,7 @@ void GoldPanel::createCommands()
         };
         break;
     case GoldList::LAYOUT_JEWELLERY:
-        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the estimated recovery of its diamonds and other stones, if you entered it. The cost of the stones, making charges, GST and discount are not a part of the value. For a gift that you received, the cost is its value on the day you received it; edit the gift to add it. What you sold, exchanged or returned stays in the list below the others. What you gave away is in Gifts Given.");
+        m_tip = _t("Jewellery is valued by the weight and the purity of its gold, silver or platinum, with the rate of that metal, and by the estimated recovery of its diamonds and other stones. If you do not enter the recovery, it is a percentage of their cost, which is set with the metal rates. Making charges, GST and discount are not a part of the value. For a gift that you received, the cost is its value on the day you received it; edit the gift to add it. What you sold, exchanged or returned stays in the list below the others. What you gave away is in Gifts Given.");
         m_command_a = {
             { action, GoldAction::PIECE_NEW, _t("&New "), _t("New Jewellery"), _tu("&New Jewellery…") },
             { action, GoldAction::PIECE_EDIT, _t("&Edit "), _t("Edit Jewellery"), _tu("&Edit Jewellery…") },
@@ -1024,7 +1024,7 @@ void GoldPanel::loadJewellery()
         const double rate = piece.rate_on(today);
         const bool has_metal = !piece.is_out() && rate > 0 && piece.pure_grams() > 0;
         const double metal = has_metal ? piece.metal_value(rate) : 0.0;
-        const double stones = piece.is_out() ? 0.0 : piece.stone_value();
+        const double stones = piece.is_out() ? 0.0 : piece.stone_value(f.bill);
         const double gross = (piece.m_gross > 0) ? piece.m_gross : 0.0;
         const wxString gain_percent = f.has_gain ? percent(f.gain, f.base) : wxString("");
         // the colour of a row is not about its gain, so the sign is always shown

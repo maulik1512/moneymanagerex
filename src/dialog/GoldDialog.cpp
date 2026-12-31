@@ -1803,6 +1803,9 @@ private:
     wxArrayInt64 m_gold_id_a;
     std::vector<mmTextCtrl*> m_number_a;    // the fields that may be blank
     bool m_is_att_opened = false;
+    // the recovery of the stones is worked out, until it is typed
+    bool m_is_diamond_auto = true;
+    bool m_is_stone_auto   = true;
     wxString m_round_hint;                  // the round off if none is typed
 
     // the window: two columns of boxes, which are scrolled
@@ -2222,6 +2225,11 @@ void GoldPieceDialog::createControls(int64 id)
                 w_total_text->ChangeValue("");
             else if (text == w_total_text && !clean(text).empty())
                 w_round_text->ChangeValue("");
+            // a blank recovery is filled in again when the field is left
+            if (text == w_diamond_back)
+                m_is_diamond_auto = clean(text).empty();
+            else if (text == w_stone_back)
+                m_is_stone_auto = clean(text).empty();
             updateBill();
             event.Skip();
         });
@@ -2595,14 +2603,9 @@ void GoldPieceDialog::priceToStones()
         (piece.m_is_gift && piece.m_rate <= 0 && piece.m_total <= 0)
     )
         return;
-    if (piece.m_diamond_cost + piece.m_stone_cost <= 0) {
-        const bool is_diamond = piece.m_stone_ct <= 0 && piece.m_stone_recovery <= 0 && (
-            piece.m_diamond_ct > 0 || piece.m_diamond_type != GoldPiece::DIAMOND_UNKNOWN ||
-            piece.m_diamond_recovery > 0
-        );
-        (is_diamond ? piece.m_diamond_cost : piece.m_stone_cost) =
-            std::round(100.0 * old.stones) / 100.0;
-    }
+    const std::pair<double, double> cost = piece.stone_costs(old);
+    piece.m_diamond_cost = std::round(100.0 * cost.first) / 100.0;
+    piece.m_stone_cost   = std::round(100.0 * cost.second) / 100.0;
     piece.m_price = 0.0;
     // the cost has two decimals; that must not round the bill to another amount
     const GoldPiece::Bill b = piece.bill();
@@ -2644,10 +2647,17 @@ void GoldPieceDialog::createStoneBox()
     w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
     make_narrow(w_diamond_text, 95);
     add_label(panel, grid, _t("Est. Diamond Recovery"));
-    w_diamond_back = add_amount(panel, grid, currency_n, m_piece.m_diamond_recovery);
+    w_diamond_back = add_amount(panel, grid, currency_n, 0.0);
+    // also 0; if it was not typed, updateBill() fills it in
+    m_is_diamond_auto = !m_piece.m_has_diamond_recovery;
+    if (!m_is_diamond_auto)
+        w_diamond_back->SetValue(m_piece.m_diamond_recovery, currency_n);
     make_narrow(w_diamond_back, 95);
     mmToolTip(w_diamond_back,
-        _t("What you think the diamonds would bring if you sold them. It is a part of the value today, in all lists and totals. If it is blank, the diamonds count as nothing.")
+        wxString::Format(
+            _t("What you think the diamonds would bring if you sold them. It is a part of the value today, in all lists and totals. It is filled in as %d%% of the cost, which is set with the metal rates. You can change it; clear it to have it filled in again."),
+            GoldPiece::recovery_percent(true)
+        )
     );
 
     row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
@@ -2668,10 +2678,16 @@ void GoldPieceDialog::createStoneBox()
     w_stone_text = add_amount(panel, grid, currency_n, m_piece.m_stone_cost);
     make_narrow(w_stone_text, 95);
     add_label(panel, grid, _t("Est. Stone Recovery"));
-    w_stone_back = add_amount(panel, grid, currency_n, m_piece.m_stone_recovery);
+    w_stone_back = add_amount(panel, grid, currency_n, 0.0);
+    m_is_stone_auto = !m_piece.m_has_stone_recovery;
+    if (!m_is_stone_auto)
+        w_stone_back->SetValue(m_piece.m_stone_recovery, currency_n);
     make_narrow(w_stone_back, 95);
     mmToolTip(w_stone_back,
-        _t("What you think the other stones would bring. It is a part of the value today, in all lists and totals. If it is blank, these stones count as nothing.")
+        wxString::Format(
+            _t("What you think the other stones would bring if you sold them. It is a part of the value today, in all lists and totals. It is filled in as %d%% of the cost, which is set with the metal rates. You can change it; clear it to have it filled in again."),
+            GoldPiece::recovery_percent(false)
+        )
     );
 }
 
@@ -2912,7 +2928,7 @@ void GoldPieceDialog::createValueBox()
     w_value_label = add_sum_row(panel, value_sizer, _t("Value Today"), sum_panel);
     m_colour_a.push_back({ sum_panel, wxColour(217, 247, 208) });
     mmToolTip(w_value_label,
-        _t("The metal value and the estimated recovery of the diamonds and other stones. The lists and the totals use it too. What the stones did cost is not a part of it.")
+        _t("The metal value and the estimated recovery of the diamonds and other stones. The lists and the totals use it too.")
     );
 
     row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
@@ -2956,8 +2972,10 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_diamond_type = static_cast<GoldPiece::DIAMOND>(
         std::max(w_diamond_choice->GetSelection(), 0)
     );
-    piece.m_diamond_recovery = live(w_diamond_back);
-    piece.m_stone_recovery   = live(w_stone_back);
+    piece.m_has_diamond_recovery = !m_is_diamond_auto;
+    piece.m_diamond_recovery     = m_is_diamond_auto ? 0.0 : live(w_diamond_back);
+    piece.m_has_stone_recovery   = !m_is_stone_auto;
+    piece.m_stone_recovery       = m_is_stone_auto ? 0.0 : live(w_stone_back);
     piece.m_making       = live(w_making_text);
     piece.m_extra        = live(w_extra_text);
     piece.m_discount     = std::abs(live(w_discount_text));
@@ -3041,6 +3059,21 @@ void GoldPieceDialog::updateBill()
             b.is_known ? std::clamp(left(piece, b), 0.0, most) : most
         )) / 100.0;
     }
+
+    // the recovery of the stones, if it was not typed
+    const std::pair<double, double> stone_cost = piece.stone_costs(b);
+    auto fill = [](mmTextCtrl* text, double cost, double value) {
+        const wxString filled = (cost > 0) ? CurrencyModel::instance().toString(value,
+            CurrencyModel::instance().get_base_data_n()
+        ) : wxString("");
+        // not while the user is about to type an amount
+        if (!text->HasFocus() && text->GetValue() != filled)
+            text->ChangeValue(filled);
+    };
+    if (m_is_diamond_auto)
+        fill(w_diamond_back, stone_cost.first, piece.diamond_recovery(b));
+    if (m_is_stone_auto)
+        fill(w_stone_back, stone_cost.second, piece.stone_recovery(b));
 
     // not -0.00
     const double round_off = std::round(100.0 * b.round_off) / 100.0 + 0.0;
@@ -3158,8 +3191,10 @@ void GoldPieceDialog::updateValue(const GoldPiece& piece, const GoldPiece::Bill&
     const bool has_metal = piece.pure_grams() > 0;
     show_result(w_rate_label, gram_rate > 0, gram_rate);
     show_result(w_metal_label, has_metal && rate > 0, metal_value);
-    show_result(w_back_label, piece.m_diamond_recovery > 0, piece.m_diamond_recovery);
-    show_result(w_stone_back_label, piece.m_stone_recovery > 0, piece.m_stone_recovery);
+    const double diamonds = piece.diamond_recovery(b);
+    const double stones   = piece.stone_recovery(b);
+    show_result(w_back_label, diamonds > 0 || piece.m_diamond_cost > 0, diamonds);
+    show_result(w_stone_back_label, stones > 0 || piece.m_stone_cost > 0, stones);
 
     // what it did cost, as in GoldPiece::cost()
     double cost = digitalCost();
@@ -3174,9 +3209,9 @@ void GoldPieceDialog::updateValue(const GoldPiece& piece, const GoldPiece::Bill&
         }
     }
     // the same as in GoldPiece::apply_value()
-    const double value = metal_value + piece.stone_value();
+    const double value = metal_value + diamonds + stones;
     // without a rate of its metal, nothing can be said
-    const bool is_known = has_metal ? rate > 0 : (b.stones > 0 || piece.stone_value() > 0);
+    const bool is_known = has_metal ? rate > 0 : (b.stones > 0 || diamonds + stones > 0);
     const bool has_cost = is_known && cost > 0;
     show_result(w_own_cost_label, has_cost, cost - value);
     const wxString hint = (has_cost && cost < value)
@@ -4331,10 +4366,14 @@ private:
     wxStaticText* w_unit_label  = nullptr;
     wxListCtrl*   w_list        = nullptr;
     wxButton*     w_delete_btn  = nullptr;
+    wxSpinCtrl*   w_diamond_spin = nullptr;
+    wxSpinCtrl*   w_stone_spin   = nullptr;
 
 public:
     explicit GoldRateDialog(wxWindow* parent_win);
     bool is_changed() const { return m_changed; }
+    // after the dialog was closed
+    void savePercents();
 
 private:
     auto metal() const -> Metal::ID;
@@ -4395,6 +4434,22 @@ GoldRateDialog::GoldRateDialog(wxWindow* parent_win)
     wxButton* add_btn = new wxButton(box.frame, wxID_ANY, _t("&Add "));
     mmToolTip(add_btn, _t("Save the rate of this date"));
     btn_sizer->Add(add_btn, g_flagsH);
+
+    const Box stone_box = add_box(this, GetSizer(), _t("Est. Recovery (% of Cost)"));
+    auto add_percent = [&stone_box](const wxString& name, bool is_diamond) {
+        add_label(stone_box.panel, stone_box.grid, name);
+        wxSpinCtrl* spin = new wxSpinCtrl(stone_box.panel, wxID_ANY, "",
+            wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 0, 100,
+            GoldPiece::recovery_percent(is_diamond)
+        );
+        mmToolTip(spin,
+            _t("How much of their cost these stones would bring today. It is used for all jewellery where you did not change the estimated recovery.")
+        );
+        stone_box.grid->Add(spin, g_flagsExpand);
+        return spin;
+    };
+    w_diamond_spin = add_percent(_t("Diamonds"), true);
+    w_stone_spin   = add_percent(_t("Other Stones"), false);
 
     GetSizer()->Add(new wxStaticLine(this, wxID_ANY), 0, wxEXPAND | wxALL, 1);
     GetSizer()->Add(
@@ -4464,6 +4519,22 @@ void GoldRateDialog::updateUnit()
             CurrencyModel::instance().toCurrency(rate * 1000.0)
         )
     );
+}
+
+void GoldRateDialog::savePercents()
+{
+    const int diamond = w_diamond_spin->GetValue();
+    const int stone   = w_stone_spin->GetValue();
+    const bool is_diamond_new = diamond != GoldPiece::recovery_percent(true);
+    const bool is_stone_new   = stone != GoldPiece::recovery_percent(false);
+    if (!is_diamond_new && !is_stone_new)
+        return;
+    begin_save();
+    bool ok = !is_diamond_new || GoldPiece::save_recovery_percent(true, diamond);
+    ok = ok && (!is_stone_new || GoldPiece::save_recovery_percent(false, stone));
+    if (!end_save(ok))
+        return save_failed(this);
+    m_changed = true;
 }
 
 void GoldRateDialog::fillList()
@@ -4878,6 +4949,7 @@ bool run_gold_action(wxWindow* win, GoldAction action, int64 id)
     case GoldAction::RATE: {
         GoldRateDialog dlg(win);
         dlg.ShowModal();
+        dlg.savePercents();
         return dlg.is_changed();
     }
     default:

@@ -224,10 +224,12 @@ struct GoldPiece
     double   m_stone_ct     = 0.0;
     double   m_stone_cost   = 0.0;
     DIAMOND  m_diamond_type = DIAMOND_UNKNOWN;
-    // What the user thinks that the stones would bring today. Only this counts for
-    // them in the value of the piece; what they did cost does not.
-    double   m_diamond_recovery = 0.0;
-    double   m_stone_recovery   = 0.0;
+    // What the user thinks that the stones would bring today, also 0. If it was not
+    // typed, it is a percentage of their cost, see diamond_recovery().
+    bool     m_has_diamond_recovery = false;
+    double   m_diamond_recovery     = 0.0;
+    bool     m_has_stone_recovery   = false;
+    double   m_stone_recovery       = 0.0;
     double   m_making       = 0.0;
     double   m_extra        = 0.0;   // hallmark, etc.
     double   m_discount     = 0.0;
@@ -328,8 +330,14 @@ struct GoldPiece
     // the rate of its own metal; 0 if there is none until this date
     double rate_on(const mmDate& date) const { return GoldRate::on(date, m_metal); }
     double metal_value(double pure_rate) const { return pure_grams() * pure_rate; }
-    // 0 if no recovery was entered, also if the stones have a cost
-    double stone_value() const { return m_diamond_recovery + m_stone_recovery; }
+    // the cost of the diamonds and of the other stones, also if it is worked out
+    // from the price of an earlier version
+    auto stone_costs(const Bill& b) const -> std::pair<double, double>;
+    // What the stones count for in the value of the piece: the typed amount, or
+    // else the percentage of their cost.
+    double diamond_recovery(const Bill& b) const;
+    double stone_recovery(const Bill& b) const;
+    double stone_value(const Bill& b) const { return diamond_recovery(b) + stone_recovery(b); }
     // The cost, also after it was sold: the total of the bill, or else what was
     // paid. The round off is taken off, because it was never spent. A piece made of digital gold costs what those grams did cost, and
     // the charges. A gift has no cost.
@@ -341,7 +349,7 @@ struct GoldPiece
     // the amounts that were typed for gold and stones, or for all; 0 if unknown.
     double received_value(const Bill& b) const;
     // the value on the day it was given; 0 if there was no rate of its metal
-    double given_value() const;
+    double given_value(const Bill& b) const;
     auto figures(const AssetData& asset_d) const -> Figures;
     // the occasions of all gifts
     static auto occasions() -> wxArrayString;
@@ -349,6 +357,11 @@ struct GoldPiece
     static bool has_any();
     // there is a piece of this metal
     static bool has_metal(Metal::ID metal);
+
+    // The percentage of the cost that diamonds, or other stones, would bring; for
+    // all pieces without a typed amount.
+    static int recovery_percent(bool is_diamond);
+    static bool save_recovery_percent(bool is_diamond, int percent);
 
     // What the asset counts in all totals on a date: the value of its metal and
     // the recovery of its stones, or what the shop still owes for it; less what is
