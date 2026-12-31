@@ -18,14 +18,11 @@
 
 #include "GoldTotals.h"
 
-// the most that a page shows
-static const size_t s_pairs = 18;
-
-GoldTotals::GoldTotals(wxWindow* win) :
+GoldTotals::GoldTotals(wxWindow* win, size_t pairs) :
     w_sizer(new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES))
 {
     // all are created now, to get the colours of the theme with the window
-    for (size_t i = 0; i < s_pairs; ++i) {
+    for (size_t i = 0; i < pairs; ++i) {
         Pair pair;
         pair.w_label = new wxStaticText(win, wxID_STATIC, "");
         pair.w_value = new wxStaticText(win, wxID_STATIC, "");

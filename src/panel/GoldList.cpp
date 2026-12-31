@@ -420,6 +420,7 @@ void GoldList::onColClick(wxListEvent& event)
 
     const std::vector<int64> select_id_a = w_panel->selectedIds();
     w_panel->sortList();
+    w_panel->updateSortText();
     doRefreshItems(select_id_a);
 }
 

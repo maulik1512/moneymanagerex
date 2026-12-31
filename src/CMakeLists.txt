@@ -411,6 +411,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     dialog/FieldValueDialog.h
     dialog/GoldDialog.cpp
     dialog/GoldDialog.h
+    dialog/GoldFilterDialog.cpp
+    dialog/GoldFilterDialog.h
     dialog/IconManagerDialog.cpp
     dialog/IconManagerDialog.h
     dialog/MergeCategoryDialog.cpp

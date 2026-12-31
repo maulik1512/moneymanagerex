@@ -27,6 +27,7 @@
 #include "GoldList.h"
 #include "GoldTotals.h"
 #include "dialog/GoldDialog.h"
+#include "dialog/GoldFilterDialog.h"
 #include "model/Gold.h"
 
 class mmFrame;
@@ -70,7 +71,6 @@ private:
         double gain     = 0.0;
         bool   is_gain_known = false;   // the cost and the value are known
         double to_mark  = 0.0;  // can be marked as paid
-        int    metal    = Metal::COUNT; // the last is for what has no metal
     };
     // What can be done on a page: a button, and an item of the popup menu.
     struct Command
@@ -84,12 +84,8 @@ private:
         wxButton*  btn = nullptr;
     };
 
-    enum FILTER { FILTER_ALL = 0, FILTER_IN_STOCK, FILTER_GONE };
     // the jewellery that is shown; it is kept until the application is closed
-    static FILTER s_filter;
-    // the same for its metal: 0 is all, and the others are Metal::ID + 1
-    static int s_metal_filter;
-    static bool isFiltered() { return s_filter != FILTER_ALL || s_metal_filter != 0; }
+    static auto filter() -> GoldFilter&;
 
     int64 m_page = PAGE_ALL;
     std::vector<Row> m_row_a;
@@ -97,12 +93,23 @@ private:
     wxString m_tip;
     wxString m_worth_text;  // how the jewellery is counted in all other totals
     std::unique_ptr<GoldTotals> m_totals;
+    // the next lines of the jewellery page
+    std::unique_ptr<GoldTotals> m_weights;
+    std::unique_ptr<GoldTotals> m_others;   // what most users do not have
+    int m_entry_count = 0;  // of the jewellery, also without what the filter hides
 
     mmFrame*      w_frame    = nullptr;
     GoldList*     w_list     = nullptr;
     wxStaticText* w_title    = nullptr;
     wxButton*     w_rate_btn = nullptr;
-    wxStaticText* w_filter_info = nullptr; // it is there only if a filter is on
+    // only on the jewellery page
+    wxButton*         w_date_btn    = nullptr;
+    wxDatePickerCtrl* w_start_date  = nullptr;
+    wxDatePickerCtrl* w_end_date    = nullptr;
+    wxStaticText*     w_sort_text   = nullptr;
+    wxButton*         w_filter_btn  = nullptr;
+    wxBitmapButton*   w_clear_btn   = nullptr;
+    wxStaticText*     w_filter_info = nullptr; // it is there only if a filter is on
     wxPanel*      w_legend   = nullptr; // what the colours of the rows mean
     wxPanel*      w_bottom   = nullptr; // it has the buttons
     wxStaticText* w_info     = nullptr;
@@ -129,8 +136,13 @@ private:
     void colourLegend();
     void addFilters(wxSizer* sizer);
     void addSearch(wxWindow* win, wxSizer* sizer, int height);
-    // hide the rows that are not wanted, and say so
-    void filterRows();
+    void showDateMenu();
+    void onDatePicked(bool is_start);
+    void openFilter();
+    // show which filters are on
+    void updateFilters();
+    // the caller must call Layout() afterwards
+    void updateSortText();
     void loadAll();
     void loadPlans();
     void loadDigital();

@@ -42,13 +42,19 @@
 #include "model/AttachmentModel.h"
 #include "model/Gold.h"
 #include "model/GoldPlan.h"
+#include "model/PrefModel.h"
 #include "report/GoldExport.h"
 #include "report/GoldReport.h"
+#include "manager/DateRangeManager.h"
+#include "JournalPanel.h"
 
 static const double s_cent = 0.005;
 
-GoldPanel::FILTER GoldPanel::s_filter = GoldPanel::FILTER_ALL;
-int GoldPanel::s_metal_filter = 0;
+GoldFilter& GoldPanel::filter()
+{
+    static GoldFilter s_filter;
+    return s_filter;
+}
 
 static wxString money(double value)
 {
@@ -338,6 +344,13 @@ void GoldPanel::createControls()
 
     m_totals = std::make_unique<GoldTotals>(this);
     main_sizer->Add(m_totals->sizer(), wxSizerFlags(flags).Expand());
+    if (m_page == PAGE_JEWELLERY) {
+        const wxSizerFlags line_flags = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, gap);
+        m_weights = std::make_unique<GoldTotals>(this, 6);
+        main_sizer->Add(m_weights->sizer(), line_flags);
+        m_others = std::make_unique<GoldTotals>(this);
+        main_sizer->Add(m_others->sizer(), line_flags);
+    }
     main_sizer->AddSpacer(FromDIP(6));
 
     // List. On the pages with items, what is below it takes only the height that
@@ -478,42 +491,53 @@ void GoldPanel::colourLegend()
     }
 }
 
+// The same controls as above the transactions of a bank account. Each is on its
+// own in the sizer, to go on the next line if the window is narrow.
 void GoldPanel::addFilters(wxSizer* sizer)
 {
-    wxBoxSizer* filter_sizer = new wxBoxSizer(wxHORIZONTAL);
     const wxSizerFlags flags = wxSizerFlags().CentreVertical().Border(wxRIGHT, FromDIP(5));
-    filter_sizer->Add(new wxStaticText(this, wxID_STATIC, _t("Show") + ":"), flags);
 
-    wxChoice* metal_choice = new wxChoice(this, wxID_ANY);
-    metal_choice->Append(_t("All Metals"));
-    for (int i = 0; i < Metal::COUNT; ++i)
-        metal_choice->Append(Metal::name(static_cast<Metal::ID>(i)));
-    metal_choice->Append(_t("Other"));
-    metal_choice->SetSelection(s_metal_filter);
-    mmToolTip(metal_choice,
-        _t("Show only the jewellery of this metal. Other: no purity was entered.")
+    wxBoxSizer* date_sizer = new wxBoxSizer(wxHORIZONTAL);
+    w_date_btn = new wxButton(this, wxID_ANY);
+    mmToolTip(w_date_btn,
+        _t("Show only what was bought in this time. For a gift, it is the day you received it.")
     );
-    metal_choice->Bind(wxEVT_CHOICE, [this, metal_choice](wxCommandEvent&) {
-        s_metal_filter = std::max(metal_choice->GetSelection(), 0);
+    w_date_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { showDateMenu(); });
+    date_sizer->Add(w_date_btn, wxSizerFlags().CentreVertical());
+    sizer->Add(date_sizer, flags);
+
+    wxBoxSizer* picker_sizer = new wxBoxSizer(wxHORIZONTAL);
+    w_start_date = new wxDatePickerCtrl(this, wxID_ANY,
+        wxDefaultDateTime, wxDefaultPosition, wxDefaultSize,
+        wxDP_DROPDOWN | wxDP_ALLOWNONE
+    );
+    w_start_date->Bind(wxEVT_DATE_CHANGED, [this](wxDateEvent&) { onDatePicked(true); });
+    picker_sizer->Add(w_start_date, flags);
+    w_end_date = new wxDatePickerCtrl(this, wxID_ANY,
+        wxDefaultDateTime, wxDefaultPosition, wxDefaultSize,
+        wxDP_DROPDOWN | wxDP_ALLOWNONE
+    );
+    w_end_date->Bind(wxEVT_DATE_CHANGED, [this](wxDateEvent&) { onDatePicked(false); });
+    picker_sizer->Add(w_end_date, flags);
+    sizer->Add(picker_sizer, wxSizerFlags().CentreVertical());
+
+    w_sort_text = new wxStaticText(this, wxID_STATIC, "");
+    sizer->Add(w_sort_text, wxSizerFlags().CentreVertical().Border(wxLEFT | wxRIGHT, FromDIP(8)));
+
+    wxBoxSizer* filter_sizer = new wxBoxSizer(wxHORIZONTAL);
+    w_filter_btn = new wxButton(this, wxID_ANY, _tu("Filter…"));
+    w_filter_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { openFilter(); });
+    filter_sizer->Add(w_filter_btn, flags);
+    w_clear_btn = new wxBitmapButton(this, wxID_ANY,
+        mmImage::bitmapBundle(mmImage::png::CLEAR, mmImage::bitmapButtonSize)
+    );
+    mmToolTip(w_clear_btn, _t("Switch all filters off, also the date range"));
+    w_clear_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        filter() = GoldFilter();
         refreshList();
     });
-    filter_sizer->Add(metal_choice, flags);
-
-    wxChoice* choice = new wxChoice(this, wxID_ANY);
-    // in the order of FILTER
-    choice->Append(_t("All Items"));
-    choice->Append(_t("In Stock"));
-    choice->Append(_t("Gone"));
-    choice->SetSelection(s_filter);
-    mmToolTip(choice,
-        _t("Show all jewellery, only what you have, or only what was sold, exchanged or returned.")
-    );
-    choice->Bind(wxEVT_CHOICE, [this, choice](wxCommandEvent&) {
-        s_filter = static_cast<FILTER>(std::max(choice->GetSelection(), 0));
-        refreshList();
-    });
-    filter_sizer->Add(choice, flags);
-    sizer->Add(filter_sizer, wxSizerFlags().CentreVertical().Border(wxRIGHT, FromDIP(5)));
+    filter_sizer->Add(w_clear_btn, flags);
+    sizer->Add(filter_sizer, wxSizerFlags().CentreVertical());
 
     w_filter_info = new wxStaticText(this, wxID_STATIC, "");
     w_filter_info->SetFont(GetFont().Bold());
@@ -521,23 +545,138 @@ void GoldPanel::addFilters(wxSizer* sizer)
     sizer->Add(w_filter_info, wxSizerFlags().CentreVertical().Border(wxRIGHT, FromDIP(10)));
 }
 
-// The totals at the top are of all jewellery, because they agree with the other
-// pages. The line below the list has the sums of the rows that are shown.
-void GoldPanel::filterRows()
+// The date ranges are those of the bank accounts.
+void GoldPanel::showDateMenu()
+{
+    std::vector<mmDateRange2::Range> range_a;
+    int range_m = 0;
+    JournalPanel::loadDateRanges(&range_a, &range_m);
+
+    const int count = static_cast<int>(range_a.size());
+    const int edit_id = count + 1;
+    wxMenu menu;
+    for (int i = 0; i < range_m && i < count; ++i)
+        menu.Append(i + 1, range_a[i].getName());
+    if (range_m < count) {
+        menu.AppendSeparator();
+        wxMenu* more_menu = new wxMenu;
+        for (int i = range_m; i < count; ++i)
+            more_menu->Append(i + 1, range_a[i].getName());
+        menu.AppendSubMenu(more_menu, _tu("More date ranges…"));
+    }
+    menu.AppendSeparator();
+    menu.Append(edit_id, _tu("Edit date ranges…"));
+
+    const int id = w_date_btn->GetPopupMenuSelectionFromUser(menu,
+        wxPoint(0, w_date_btn->GetSize().GetHeight())
+    );
+    if (id >= 1 && id <= count)
+        filter().set_range(range_a[id - 1]);
+    else if (id == edit_id) {
+        DateRangeManager dlg(this, DateRangeManager::TYPE_ID_CHECKING);
+        if (dlg.ShowModal() != wxID_OK)
+            return;
+        if (filter().has_date && !filter().is_custom) {
+            // the range may have been changed or deleted
+            const wxString name = filter().range.getName();
+            filter().has_date = false;
+            JournalPanel::loadDateRanges(&range_a, &range_m);
+            for (const mmDateRange2::Range& range : range_a) {
+                if (range.getName() == name) {
+                    filter().set_range(range);
+                    break;
+                }
+            }
+        }
+    }
+    else
+        return;
+    refreshList();
+}
+
+void GoldPanel::onDatePicked(bool is_start)
+{
+    wxDateTime start = w_start_date->GetValue();
+    wxDateTime end   = w_end_date->GetValue();
+    if (start.IsValid() && end.IsValid() && start.IsLaterThan(end)) {
+        if (is_start)
+            end = start;
+        else
+            start = end;
+    }
+    filter().set_dates(mmDateN(start), mmDateN(end));
+    refreshList();
+}
+
+void GoldPanel::openFilter()
+{
+    std::vector<mmDateRange2::Range> range_a;
+    int range_m = 0;
+    JournalPanel::loadDateRanges(&range_a, &range_m);
+    GoldFilterDialog dlg(this, filter(), range_a);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+    filter() = dlg.filter();
+    refreshList();
+}
+
+void GoldPanel::updateFilters()
 {
     if (m_page != PAGE_JEWELLERY)
         return;
-    const int count = static_cast<int>(m_row_a.size());
-    if (isFiltered())
-        m_row_a.erase(std::remove_if(m_row_a.begin(), m_row_a.end(), [](const Row& row) {
-            return (s_filter != FILTER_ALL && row.is_dim != (s_filter == FILTER_GONE)) ||
-                (s_metal_filter != 0 && row.metal != s_metal_filter - 1);
-        }), m_row_a.end());
-    w_filter_info->SetLabelText(wxString::Format(
-        _t("Filter on: %d of %d entries shown (the totals at the top are of all)"),
-        static_cast<int>(m_row_a.size()), count
+    const GoldFilter& f = filter();
+    auto set_button = [](wxButton* btn, const wxString& label, bool is_on, int width) {
+        btn->SetBitmap(mmImage::bitmapBundle(
+            is_on ? mmImage::png::TRANSFILTER_ACTIVE : mmImage::png::TRANSFILTER,
+            mmImage::bitmapButtonSize
+        ));
+        set_button_label(btn, label);
+        const wxSize size = btn->GetMinSize();
+        btn->SetMinSize(wxSize(
+            std::max(size.x, width + PrefModel::instance().getIconSize() * 2), size.y
+        ));
+    };
+    // the same widths as above the transactions
+    set_button(w_date_btn,
+        !f.has_date ? wxString(_t("All")) :
+        f.is_custom ? wxString(_t("Date range")) : wxString(f.range.getName()),
+        f.has_date, 200
+    );
+    set_button(w_filter_btn, _tu("Filter…"), f.is_on(), 150);
+
+    // What is right is not touched: the user may be typing in it.
+    auto set_date = [](wxDatePickerCtrl* w_date, mmDateN date_n) {
+        if (mmDateN(w_date->GetValue()) != date_n)
+            w_date->SetValue(date_n.dateTimeN());
+    };
+    set_date(w_start_date, f.has_date ? f.start_n : mmDateN());
+    set_date(w_end_date, f.has_date ? f.end_n : mmDateN());
+
+    w_clear_btn->Enable(f.is_on());
+    if (f.is_on())
+        mmToolTip(w_filter_btn, f.text());
+    else
+        w_filter_btn->UnsetToolTip();
+
+    wxString info = wxString::Format(_t("Filter on: %d of %d entries shown"),
+        static_cast<int>(m_row_a.size()), m_entry_count
+    );
+    // or else the zeros in the header are not clear
+    if (f.has_status && f.status == GoldFilter::STATUS_GONE)
+        info += " " + _t("(the items, amounts and weights at the top are only of what is in stock)");
+    w_filter_info->SetLabelText(info);
+    w_filter_info->Show(f.is_on());
+}
+
+void GoldPanel::updateSortText()
+{
+    if (!w_sort_text || w_list->m_sort_col_id.empty())
+        return;
+    w_sort_text->SetLabelText(wxString::Format("%s:  %s %s",
+        _t("Sorted by"),
+        w_list->getColHeader(w_list->getSortColId(), true),
+        w_list->getSortAsc() ? L"\u25B2" : L"\u25BC"
     ));
-    w_filter_info->Show(isFiltered());
 }
 
 void GoldPanel::addSearch(wxWindow* win, wxSizer* sizer, int height)
@@ -574,14 +713,17 @@ void GoldPanel::refreshList()
 
     m_row_a.clear();
     m_worth_text = "";
+    if (m_page == PAGE_JEWELLERY)
+        filter().refresh_dates();
     if (m_page == PAGE_ALL)            loadAll();
     else if (m_page == PAGE_PLANS)     loadPlans();
     else if (m_page == PAGE_DIGITAL)   loadDigital();
     else if (m_page == PAGE_JEWELLERY) loadJewellery();
     else if (m_page == PAGE_GIFTS)     loadGifts();
     else                               loadEntries();
-    filterRows();
     sortList();
+    updateFilters();
+    updateSortText();
 
     w_title->SetLabelText(page_name(m_page));
     const double rate = GoldRate::today();
@@ -598,6 +740,10 @@ void GoldPanel::refreshList()
     }
     set_button_label(w_rate_btn, rate_text);
     m_totals->setToolTip(m_worth_text);
+    if (m_weights)
+        m_weights->setToolTip(m_worth_text);
+    if (m_others)
+        m_others->setToolTip(m_worth_text);
     w_list->doRefreshItems(select_id_a);
     this->Layout();
 }
@@ -858,6 +1004,7 @@ static wxString header_grams(double value)
 void GoldPanel::loadJewellery()
 {
     JewelleryTotals t;
+    m_entry_count = 0;
     const mmDate today = mmDate::today();
     const auto att_m = AttachmentModel::instance().find_refType_mRefId(AssetModel::s_ref_type);
     // blank if it is not known, or there is none
@@ -868,6 +1015,10 @@ void GoldPanel::loadJewellery()
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
         // see loadGifts()
         if (piece.is_given())
+            continue;
+        ++m_entry_count;
+        // the figures in the header are of what is shown
+        if (filter().is_on() && !filter().accepts(asset_d, piece))
             continue;
         const GoldPiece::Figures f = piece.figures(asset_d);
         const double rate = piece.rate_on(today);
@@ -905,7 +1056,6 @@ void GoldPanel::loadJewellery()
             { piece.m_owner }, { piece.m_billing_name }
         };
         row.search_a    = search_texts(asset_d, piece);
-        row.metal       = (piece.purity() > 0) ? static_cast<int>(piece.m_metal) : Metal::COUNT;
         row.is_gift     = piece.m_is_gift;
         row.is_returned = piece.m_is_returned;
         row.is_traded   = piece.m_is_melted;
@@ -921,38 +1071,37 @@ void GoldPanel::loadJewellery()
         t.add(piece, f);
     }
 
+    // the first two lines always have the same figures
     const wxString gain_percent = percent(t.gain, t.cost);
-    std::vector<GoldTotals::Item> item_a = {
+    m_totals->show({
         { _t("Total Items"), items_text(t.items, t.entries) },
         { _t("Total Cost"), money(t.cost) },
         { _t("Current Value"), money(t.value) },
         { _t("Profit/Loss"), money(t.gain) +
-            (gain_percent.empty() ? wxString("") : wxString(" (" + gain_percent + ")")) }
-    };
-    // the first four are always there, the others only if there is something to show
-    const auto weight_a = t.weights();
-    for (size_t i = 0; i < weight_a.size(); ++i) {
-        if (i == 4) {
-            item_a.push_back({ _t("Total Diamond Ct"),
-                CurrencyModel::instance().toString(t.diamond_ct, nullptr, 3)
-            });
-            item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(t.pure_gold) });
-        }
-        item_a.push_back({ weight_a[i].first, header_grams(weight_a[i].second) });
-    }
-    if (weight_a.size() <= 4) {
-        item_a.push_back({ _t("Total Diamond Ct"),
-            CurrencyModel::instance().toString(t.diamond_ct, nullptr, 3)
-        });
-        item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(t.pure_gold) });
-    }
-    if (t.left > 0)
-        item_a.push_back({ _t("Left to Pay"), money(t.left) });
-    if (t.melted > 0)
-        item_a.push_back({ _t("Balance with Shops"), money(t.melted) });
-    m_totals->show(item_a);
+            (gain_percent.empty() ? wxString("") : wxString(" (" + gain_percent + ")")) },
+        { _t("Left To Pay"), money(t.left) }
+    });
 
-    if (t.left <= 0 && t.melted <= 0)
+    // of the weights, the first four are always there
+    std::vector<GoldTotals::Item> weight_item_a, other_item_a;
+    const auto weight_a = t.weights();
+    for (size_t i = 0; i < weight_a.size(); ++i)
+        (i < 4 ? weight_item_a : other_item_a).push_back(
+            { weight_a[i].first, header_grams(weight_a[i].second) }
+        );
+    weight_item_a.push_back({ _t("Total Diamond Cts"),
+        CurrencyModel::instance().toString(t.diamond_ct, nullptr, 3)
+    });
+    weight_item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(t.pure_gold) });
+    m_weights->show(weight_item_a);
+
+    // the last line is there only if it has something to show
+    if (t.melted > 0)
+        other_item_a.push_back({ _t("Balance with Shops"), money(t.melted) });
+    m_others->show(other_item_a);
+
+    // a part of the jewellery is not what counts in the total worth
+    if (filter().is_on() || (t.left <= 0 && t.melted <= 0))
         return;
     // how the current value becomes the value in all other totals
     m_worth_text = wxString::Format(
@@ -1211,7 +1360,11 @@ void GoldPanel::updateBottomPanel()
         if (!row_a.empty())
             text = rowsInfo(_t("Selected"), row_a);
         else {
-            if (m_page == PAGE_JEWELLERY && isFiltered()) {
+            // the header has the totals, but not of what is gone
+            const bool has_gone = std::any_of(m_row_a.begin(), m_row_a.end(),
+                [](const Row& a_row) { return a_row.is_dim; }
+            );
+            if (m_page == PAGE_JEWELLERY && filter().is_on() && has_gone) {
                 std::vector<const Row*> shown_a;
                 for (const Row& a_row : m_row_a)
                     shown_a.push_back(&a_row);

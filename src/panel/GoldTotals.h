@@ -43,7 +43,8 @@ private:
     wxWrapSizer* w_sizer = nullptr;
 
 public:
-    explicit GoldTotals(wxWindow* win);
+    // pairs: the most that it can show
+    explicit GoldTotals(wxWindow* win, size_t pairs = 18);
 
     wxSizer* sizer() const { return w_sizer; }
     void hide() { w_sizer->ShowItems(false); }
