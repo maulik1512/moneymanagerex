@@ -231,8 +231,14 @@ struct GoldPiece
     double   m_extra        = 0.0;   // hallmark, etc.
     double   m_discount     = 0.0;
     double   m_gst          = 3.0;   // percent
-    double   m_price        = 0.0;   // before the discount
+    // Before the discount, from an earlier version. The stones are what is left of
+    // it, if they have no cost. When the piece is edited, that becomes their cost.
+    double   m_price        = 0.0;
     double   m_total        = 0.0;
+    // The round off that was typed for a bill with details. Otherwise the bill is
+    // rounded up. It is not used if there is a typed total.
+    bool     m_has_bill_round = false;
+    double   m_bill_round     = 0.0;
     double   m_old_gold     = 0.0;   // given in exchange; it moves no money
     std::vector<Melt> m_melt_a;      // paid with exchanged or returned pieces
     // The rest of the bill was paid, but not from an account; since the first day.

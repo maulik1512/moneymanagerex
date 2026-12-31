@@ -512,6 +512,9 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     read_number("GST",          piece.m_gst);
     read_number("PRICE",        piece.m_price);
     read_number("TOTAL",        piece.m_total);
+    piece.m_has_bill_round =
+        j_doc.HasMember("BILL_ROUND_OFF") && j_doc["BILL_ROUND_OFF"].IsNumber();
+    read_number("BILL_ROUND_OFF", piece.m_bill_round);
     read_number("OLD_GOLD",     piece.m_old_gold);
     if (j_doc.HasMember("GIVEN") && j_doc["GIVEN"].IsBool())
         piece.m_given = j_doc["GIVEN"].GetBool();
@@ -672,6 +675,9 @@ bool GoldPiece::save() const
     write_number("GST",          m_gst);
     write_number("PRICE",        m_price);
     write_number("TOTAL",        m_total);
+    // also 0, which is a bill that is not rounded
+    if (m_has_bill_round)
+        write_number("BILL_ROUND_OFF", m_bill_round);
     write_number("OLD_GOLD",     m_old_gold);
     json_writer.Key("GIVEN");
     json_writer.Bool(m_given);
@@ -766,9 +772,12 @@ GoldPiece::Bill GoldPiece::bill() const
     if (m_total > 0)
         b.total = m_total;
     else if (b.has_parts && sum > 0) {
-        // up to the next whole number; first to two decimals, because the
-        // multiplications are not exact
-        b.total = std::ceil(std::round(sum * 100.0) / 100.0);
+        // first to two decimals, because the multiplications are not exact
+        const double cents = std::round(sum * 100.0) / 100.0;
+        // without a typed round off, up to the next whole number
+        b.total = m_has_bill_round
+            ? std::max(std::round((cents + m_bill_round) * 100.0) / 100.0, 0.0)
+            : std::ceil(cents);
     }
     b.is_known = b.total > 0;
     if (b.has_parts && b.is_known)

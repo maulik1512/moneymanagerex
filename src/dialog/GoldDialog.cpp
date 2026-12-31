@@ -1726,14 +1726,24 @@ static void make_narrow(wxWindow* field, int width)
     field->SetMinSize(field->FromDIP(wxSize(width, -1)));
 }
 
+static const wxString gst_name(double percent)
+{
+    return wxString::Format(_t("GST @ %s%%"),
+        CurrencyModel::instance().toString(percent, nullptr, 2)
+    );
+}
+
 // A calculated amount in a list of amounts. The rows are lower than those of the
 // fields.
 static wxStaticText* add_amount_row(
-    wxWindow* win, wxSizer* grid, const wxString& text, bool is_bold = false
+    wxWindow* win, wxSizer* grid, const wxString& text, bool is_bold = false,
+    wxStaticText** name_nn = nullptr
 ) {
     const wxFont font = is_bold ? win->GetFont().Bold() : win->GetFont();
     wxStaticText* name = new wxStaticText(win, wxID_STATIC, text);
     name->SetFont(font);
+    if (name_nn)
+        *name_nn = name;
     grid->Add(name, wxSizerFlags().CentreVertical().Border(wxALL, 3));
     wxStaticText* label = new wxStaticText(win, wxID_STATIC, "-",
         wxDefaultPosition, win->FromDIP(wxSize(110, -1)), wxALIGN_RIGHT | wxST_NO_AUTORESIZE
@@ -1793,6 +1803,7 @@ private:
     wxArrayInt64 m_gold_id_a;
     std::vector<mmTextCtrl*> m_number_a;    // the fields that may be blank
     bool m_is_att_opened = false;
+    wxString m_round_hint;                  // the round off if none is typed
 
     // the window: two columns of boxes, which are scrolled
     wxScrolledWindow* w_body       = nullptr;
@@ -1833,17 +1844,17 @@ private:
     mmTextCtrl*   w_extra_text     = nullptr;
     mmTextCtrl*   w_discount_text  = nullptr;
     mmTextCtrl*   w_gst_text       = nullptr;
-    mmTextCtrl*   w_price_text     = nullptr;
+    mmTextCtrl*   w_round_text     = nullptr;
     mmTextCtrl*   w_total_text     = nullptr;
     wxStaticText* w_gold_label     = nullptr;
     wxStaticText* w_diamond_label  = nullptr;
     wxStaticText* w_stone_label    = nullptr;
-    wxStaticText* w_stones_label   = nullptr;   // from the price before discount
     wxStaticText* w_making_label   = nullptr;
     wxStaticText* w_extra_label    = nullptr;
     wxStaticText* w_subtotal_label = nullptr;
     wxStaticText* w_discount_label = nullptr;
     wxStaticText* w_taxable_label  = nullptr;
+    wxStaticText* w_gst_name       = nullptr;   // with the percent
     wxStaticText* w_gst_label      = nullptr;
     wxStaticText* w_round_label    = nullptr;
     wxStaticText* w_final_label    = nullptr;
@@ -1907,6 +1918,7 @@ private:
     // the boxes, in the order of their numbers
     void createPurchaseBox(int64 id);
     void createPieceBox();
+    void priceToStones();
     void createStoneBox();
     void createNotesBox();
     void createBillBox();
@@ -1996,6 +2008,7 @@ GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
             m_payment_a.push_back(payment);
         }
         m_piece.m_typed_cost = 0.0;
+        priceToStones();
     }
     m_piece.m_is_minted = m_piece.m_is_minted || m_mode == MODE_MINT;
 
@@ -2195,14 +2208,19 @@ void GoldPieceDialog::createControls(int64 id)
         w_weight_text, w_gross_text, w_diamond_ct, w_diamond_text, w_stone_ct, w_stone_text,
         w_diamond_back, w_stone_back,
         w_rate_text, w_making_text, w_extra_text, w_discount_text, w_gst_text,
-        w_price_text, w_total_text,
+        w_round_text, w_total_text,
         w_gift_gold_text, w_gift_text
     }) {
         if (text)
             m_number_a.push_back(text);
     }
     for (mmTextCtrl* text : m_number_a) {
-        text->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
+        text->Bind(wxEVT_TEXT, [this, text](wxCommandEvent& event) {
+            // a bill has a typed total or a typed round off; the last one counts
+            if (text == w_round_text && !clean(text).empty())
+                w_total_text->ChangeValue("");
+            else if (text == w_total_text && !clean(text).empty())
+                w_round_text->ChangeValue("");
             updateBill();
             event.Skip();
         });
@@ -2565,6 +2583,34 @@ void GoldPieceDialog::createPieceBox()
     mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. The value today is worked out from it."));
 }
 
+// An earlier version had a price before the discount, and the stones were what is
+// left of it. Now they have only a cost. The bill stays the same.
+void GoldPieceDialog::priceToStones()
+{
+    GoldPiece& piece = m_piece;
+    const GoldPiece::Bill old = piece.bill();
+    // a gift without a rate or a total does not use its bill, see received_value()
+    if (piece.m_price <= 0 || piece.m_is_minted || !old.has_parts ||
+        (piece.m_is_gift && piece.m_rate <= 0 && piece.m_total <= 0)
+    )
+        return;
+    if (piece.m_diamond_cost + piece.m_stone_cost <= 0) {
+        const bool is_diamond = piece.m_stone_ct <= 0 && piece.m_stone_recovery <= 0 && (
+            piece.m_diamond_ct > 0 || piece.m_diamond_type != GoldPiece::DIAMOND_UNKNOWN ||
+            piece.m_diamond_recovery > 0
+        );
+        (is_diamond ? piece.m_diamond_cost : piece.m_stone_cost) =
+            std::round(100.0 * old.stones) / 100.0;
+    }
+    piece.m_price = 0.0;
+    // the cost has two decimals; that must not round the bill to another amount
+    const GoldPiece::Bill b = piece.bill();
+    if (old.is_known && std::abs(b.total - old.total) >= s_cent) {
+        piece.m_has_bill_round = true;
+        piece.m_bill_round = old.total - std::round(100.0 * (b.taxable + b.gst)) / 100.0;
+    }
+}
+
 void GoldPieceDialog::createStoneBox()
 {
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
@@ -2573,32 +2619,49 @@ void GoldPieceDialog::createStoneBox()
         "3.  " + wxString(_t("Diamond and Other Stone Details")), content
     );
 
-    add_heading(panel, content, _t("Diamond Details"));
-    wxFlexGridSizer* grid = add_fields(content, 0);
-    add_label(panel, grid, _t("Diamond Type"));
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    content->Add(row_sizer, wxSizerFlags().Expand());
+
+    // the weight and the cost of both are in the same rows
+    wxBoxSizer* column = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(column, wxSizerFlags(1).Expand());
+    add_heading(panel, column, _t("Diamond Details"));
+    wxFlexGridSizer* grid = add_fields(column, 0);
+    add_label(panel, grid, _t("Weight (Carat)"));
+    w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
+    make_narrow(w_diamond_ct, 95);
+    add_label(panel, grid, _t("Cost"));
+    w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
+    make_narrow(w_diamond_text, 95);
+    add_label(panel, grid, _t("Type"));
     w_diamond_choice = new wxChoice(panel, wxID_ANY);
     // in the order of GoldPiece::DIAMOND; the first is blank
     for (int i = 0; i < GoldPiece::DIAMOND_SIZE; ++i)
         w_diamond_choice->Append(GoldPiece::diamond_name(static_cast<GoldPiece::DIAMOND>(i)));
     w_diamond_choice->SetSelection(m_piece.m_diamond_type);
+    make_narrow(w_diamond_choice, 95);
     mmToolTip(w_diamond_choice, _t("Leave it blank if there are no diamonds, or if you do not know it."));
     grid->Add(w_diamond_choice, g_flagsExpand);
-    add_label(panel, grid, _t("Diamond Weight (Carat)"));
-    w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
-    add_label(panel, grid, _t("Diamond Cost"));
-    w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
-    add_label(panel, grid, _t("Est. Diamond Recovery"));
+    add_label(panel, grid, _t("Est. Recovery"));
     w_diamond_back = add_amount(panel, grid, currency_n, m_piece.m_diamond_recovery);
+    make_narrow(w_diamond_back, 95);
     mmToolTip(w_diamond_back,
         _t("What you think the diamonds would bring if you sold them. It is only an estimate for the last box. It does not change the value of the item in any total.")
     );
 
-    add_heading(panel, content, _t("Other Stone Expense"));
-    grid = add_fields(content, 0);
-    add_label(panel, grid, _t("Other Stones Weight (Carat)"));
+    row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
+        wxDefaultPosition, wxDefaultSize, wxLI_VERTICAL
+    ), wxSizerFlags().Expand().Border(wxALL, 5));
+    column = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(column, wxSizerFlags(1).Expand());
+    add_heading(panel, column, _t("Other Stone Details"));
+    grid = add_fields(column, 0);
+    add_label(panel, grid, _t("Weight (Carat)"));
     w_stone_ct = add_number(panel, grid, m_piece.m_stone_ct, 3);
-    add_label(panel, grid, _t("Other Stone Cost"));
+    make_narrow(w_stone_ct, 95);
+    add_label(panel, grid, _t("Cost"));
     w_stone_text = add_amount(panel, grid, currency_n, m_piece.m_stone_cost);
+    make_narrow(w_stone_text, 95);
 }
 
 // All files of the item are in one list, of its bill and others.
@@ -2673,24 +2736,23 @@ void GoldPieceDialog::createBillBox()
     mmToolTip(w_extra_text, is_minted
         ? _t("Delivery, hallmark and other charges") : _t("Hallmark and other charges")
     );
-    if (!is_minted) {
-        add_label(panel, grid, _t("Price Before Discount"));
-        w_price_text = add_amount(panel, grid, currency_n, m_piece.m_price);
-        make_narrow(w_price_text, 110);
-        mmToolTip(w_price_text,
-            _t("Use this if the bill does not show the cost of the stones. The stones are then what is left of this price after the metal, making charges and extra cost.")
-        );
-    }
     add_label(panel, grid, _t("Discount"));
     w_discount_text = add_amount(panel, grid, currency_n, m_piece.m_discount);
     make_narrow(w_discount_text, 110);
     add_label(panel, grid, _t("GST %"));
     w_gst_text = add_number(panel, grid, m_piece.m_gst, 2);
     make_narrow(w_gst_text, 110);
+    add_label(panel, grid, _t("Round Off"));
+    w_round_text = add_amount(panel, grid, currency_n, 0.0);
+    // also 0, which is not the same as blank
+    if (m_piece.m_has_bill_round && m_piece.m_total <= 0)
+        w_round_text->SetValue(m_piece.m_bill_round, currency_n);
+    make_narrow(w_round_text, 110);
+    mmToolTip(w_round_text, _t("Leave it blank to round the bill up to the next whole amount; that round off is shown in gray. Or enter the round off of the bill, with a minus if it makes the bill less. It takes the place of a typed total."));
     add_label(panel, grid, _t("Bill Total or Cost"));
     w_total_text = add_amount(panel, grid, currency_n, m_piece.m_total);
     make_narrow(w_total_text, 110);
-    mmToolTip(w_total_text, _t("You can enter only this amount, if you do not have the details of the bill. With the details, leave it blank to work it out, rounded up to the next whole amount."));
+    mmToolTip(w_total_text, _t("You can enter only this amount, if you do not have the details of the bill. With the details, leave it blank to work it out. If you enter it, it takes the place of a typed round off."));
 
     // what is worked out
     row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
@@ -2703,18 +2765,14 @@ void GoldPieceDialog::createBillBox()
         w_gold_label = add_amount_row(panel, grid, _t("Metal Cost"));
     w_diamond_label  = add_amount_row(panel, grid, _t("Diamond Cost"));
     w_stone_label    = add_amount_row(panel, grid, _t("Other Stone Cost"));
-    if (!is_minted) {
-        w_stones_label = add_amount_row(panel, grid, _t("Stones, from the Price"));
-        mmToolTip(w_stones_label,
-            _t("Only if the price before discount is used, and no cost of the stones was entered")
-        );
-    }
     w_making_label   = add_amount_row(panel, grid, _t("Making Charges"));
     w_extra_label    = add_amount_row(panel, grid, _t("Extra Charges"));
     w_subtotal_label = add_amount_row(panel, grid, _t("Subtotal"), true);
     w_discount_label = add_amount_row(panel, grid, _t("Discount"));
     w_taxable_label  = add_amount_row(panel, grid, _t("Taxable Amount"));
-    w_gst_label      = add_amount_row(panel, grid, _t("GST"));
+    w_gst_label      = add_amount_row(panel, grid, gst_name(100.0), false, &w_gst_name);
+    // the widest text; a change of the percent does not move the fields
+    w_gst_name->SetMinSize(w_gst_name->GetBestSize());
     w_round_label    = add_amount_row(panel, grid, _t("Round Off"));
     mmToolTip(w_round_label,
         _t("The difference to the bill total. What the shop did not ask for when you paid is another round off: add it with the payments.")
@@ -2896,8 +2954,12 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_extra        = live(w_extra_text);
     piece.m_discount     = std::abs(live(w_discount_text));
     piece.m_gst          = live(w_gst_text);
-    piece.m_price        = live(w_price_text);
+    // from an earlier version; it is lost when there is a rate, see priceToStones()
+    if (piece.m_rate > 0)
+        piece.m_price    = 0.0;
     piece.m_total        = live(w_total_text);
+    piece.m_has_bill_round = !clean(w_round_text).empty();
+    piece.m_bill_round   = live(w_round_text);
     piece.m_is_paid_outside = !piece.m_is_gift && w_outside_check->GetValue();
     piece.m_gift_from     = is_gift() ? clean(w_from_combo) : wxString("");
     piece.m_gift_occasion = is_gift() ? clean(w_gift_occasion) : wxString("");
@@ -2972,18 +3034,31 @@ void GoldPieceDialog::updateBill()
         )) / 100.0;
     }
 
-    const double typed_stones = piece.m_diamond_cost + piece.m_stone_cost;
+    // not -0.00
+    const double round_off = std::round(100.0 * b.round_off) / 100.0 + 0.0;
+    if (!piece.m_has_bill_round) {
+        const wxString hint = (b.has_parts && b.is_known)
+            ? CurrencyModel::instance().toString(round_off, CurrencyModel::instance().get_base_data_n())
+            : wxString("");
+        if (hint != m_round_hint) {
+            m_round_hint = hint;
+            w_round_text->SetHint(hint);
+        }
+    }
+    // there is nothing to round if only the total is known
+    w_round_text->Enable(b.has_parts || piece.m_has_bill_round || w_round_text->HasFocus());
+    set_result(w_gst_name, gst_name(piece.m_gst));
+
     show_result(w_gold_label,     b.has_parts && b.gold > 0, b.gold);
     show_result(w_diamond_label,  piece.m_diamond_cost > 0, piece.m_diamond_cost);
     show_result(w_stone_label,    piece.m_stone_cost > 0, piece.m_stone_cost);
-    show_result(w_stones_label,   typed_stones <= 0 && b.stones > 0, b.stones);
     show_result(w_making_label,   piece.m_making > 0, piece.m_making);
     show_result(w_extra_label,    piece.m_extra > 0, piece.m_extra);
     show_result(w_subtotal_label, b.has_parts, b.subtotal);
     show_result(w_discount_label, b.discount > 0, b.discount);
     show_result(w_taxable_label,  b.has_parts, b.taxable);
     show_result(w_gst_label,      b.has_parts, b.gst);
-    show_result(w_round_label,    b.has_parts && b.is_known, b.round_off);
+    show_result(w_round_label,    b.has_parts && b.is_known, round_off);
     show_result(w_final_label,    b.is_known, b.total);
     show_result(w_total_label,    b.is_known, b.total);
 
@@ -3326,6 +3401,10 @@ bool GoldPieceDialog::checkBill(const GoldPiece& piece)
         warn(this, _t("The discount is more than the bill."));
         return false;
     }
+    if (piece.m_has_bill_round && !b.is_known) {
+        warn(this, _t("There is a round off, but no bill amount to round. Enter the details of the bill, or clear the round off."));
+        return false;
+    }
     return true;
 }
 
@@ -3491,10 +3570,10 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
 
     for (mmTextCtrl* text : m_number_a) {
         double value = 0.0;
-        // a discount may be typed with a minus
+        // a discount may be typed with a minus, and a round off can be negative
         if (!text->IsShownOnScreen() || !text->IsEnabled())
             continue;
-        if (!check_optional(text, value, text != w_discount_text))
+        if (!check_optional(text, value, text != w_discount_text && text != w_round_text))
             return;
     }
     updateBill();
@@ -3523,6 +3602,11 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
             CurrencyModel::instance().toCurrency(b.total - left(piece, b)),
             CurrencyModel::instance().toCurrency(b.total)
         ));
+    if (piece.m_has_bill_round && std::abs(piece.m_bill_round) >= s_large_round_off &&
+        !(m_piece.m_has_bill_round && std::abs(piece.m_bill_round - m_piece.m_bill_round) < s_cent) &&
+        !confirm(this, _t("This is a large round off. It changes the final amount of the bill."))
+    )
+        return;
     int64 gold_id = -1;
     double grams = 0.0;
     if (m_mode == MODE_MINT && !checkDigital(date, gold_id, grams))
