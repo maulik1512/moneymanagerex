@@ -54,5 +54,44 @@ public:
     void setToolTip(const wxString& text);
 };
 
+// Lines of totals that are aligned: each label and each value starts at the same
+// place on all lines. If the window is too narrow for the longest line, all lines
+// are split at the same number of totals.
+class GoldTotalsGrid
+{
+public:
+    using Item = GoldTotals::Item;
+
+private:
+    struct Pair
+    {
+        wxStaticText* w_label = nullptr;
+        wxStaticText* w_value = nullptr;
+    };
+
+    wxWindow* w_win = nullptr;
+    int m_margin = 0;
+    std::vector<Pair> m_pair_a;
+    std::vector<size_t> m_line_a;   // the number of totals on each line
+    size_t m_columns = 0;           // the totals beside each other, now
+    wxFlexGridSizer* w_sizer = nullptr;
+
+public:
+    // margin: the space on the left and on the right of the sizer, together
+    // pairs: the most that it can show
+    GoldTotalsGrid(wxWindow* win, int margin, size_t pairs = 30);
+
+    wxSizer* sizer() const { return w_sizer; }
+    // The caller must call Layout() of the window afterwards.
+    void show(const std::vector<std::vector<Item>>& line_a);
+    // the same for all of them; empty for none
+    void setToolTip(const wxString& text);
+
+private:
+    int neededWidth(size_t columns) const;
+    size_t fittingColumns() const;
+    void fill(size_t columns);
+};
+
 // Set the label of a button and make it as wide as the label needs.
 void set_button_label(wxButton* btn, const wxString& label);

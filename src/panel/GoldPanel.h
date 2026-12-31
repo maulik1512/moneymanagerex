@@ -92,10 +92,9 @@ private:
     std::vector<Command> m_command_a;
     wxString m_tip;
     wxString m_worth_text;  // how the jewellery is counted in all other totals
+    // the jewellery page has the second one, the others have the first one
     std::unique_ptr<GoldTotals> m_totals;
-    // the next lines of the jewellery page
-    std::unique_ptr<GoldTotals> m_weights;
-    std::unique_ptr<GoldTotals> m_others;   // what most users do not have
+    std::unique_ptr<GoldTotalsGrid> m_totals_grid;
     int m_entry_count = 0;  // of the jewellery, also without what the filter hides
 
     mmFrame*      w_frame    = nullptr;

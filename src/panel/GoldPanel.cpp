@@ -247,7 +247,6 @@ void GoldPanel::createCommands()
             { action, GoldAction::LISTS, _t("Manage &Lists"),
                 _t("Add, rename or delete jewellery types, shops and persons"), _tu("Manage &Lists…") },
             paid,
-            reports,
             to_excel,
             // it is the last, so that the others do not move when it is shown
             { action, GoldAction::PIECE_OWNED, _t("Undo Sale"),
@@ -310,7 +309,8 @@ void GoldPanel::createControls()
     this->SetSizer(main_sizer);
 
     // Header: the title, the gold rate and the totals have the same left edge
-    // and the same space between them.
+    // and the same space between them. On the jewellery page, the filters are in
+    // the place of the gold rate, which is at the bottom.
     const int gap = FromDIP(10);
     const wxSizerFlags flags = wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, gap);
     w_title = new wxStaticText(this, wxID_STATIC, "");
@@ -327,31 +327,25 @@ void GoldPanel::createControls()
         w_frame->runGoldAction(GoldAction::RATE, -1);
     });
     if (m_page == PAGE_JEWELLERY) {
-        // The filters are beside the rates, and the legend is on the right. They
-        // go on the next line if it is too narrow.
-        wxWrapSizer* rate_sizer = new wxWrapSizer(wxHORIZONTAL,
+        // The legend is on the right of the filters. They go on the next line if
+        // it is too narrow.
+        wxWrapSizer* filter_sizer = new wxWrapSizer(wxHORIZONTAL,
             wxREMOVE_LEADING_SPACES | wxEXTEND_LAST_ON_EACH_LINE
         );
-        wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
-        btn_sizer->Add(w_rate_btn, wxSizerFlags().CentreVertical());
-        rate_sizer->Add(btn_sizer, wxSizerFlags().CentreVertical().Border(wxRIGHT, gap));
-        addFilters(rate_sizer);
-        addLegend(rate_sizer);
-        main_sizer->Add(rate_sizer, wxSizerFlags(flags).Expand());
-    }
-    else
-        main_sizer->Add(w_rate_btn, flags);
+        addFilters(filter_sizer);
+        addLegend(filter_sizer);
+        main_sizer->Add(filter_sizer, wxSizerFlags(flags).Expand());
 
-    m_totals = std::make_unique<GoldTotals>(this);
-    main_sizer->Add(m_totals->sizer(), wxSizerFlags(flags).Expand());
-    if (m_page == PAGE_JEWELLERY) {
-        const wxSizerFlags line_flags = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, gap);
-        m_weights = std::make_unique<GoldTotals>(this, 6);
-        main_sizer->Add(m_weights->sizer(), line_flags);
-        m_others = std::make_unique<GoldTotals>(this);
-        main_sizer->Add(m_others->sizer(), line_flags);
+        m_totals_grid = std::make_unique<GoldTotalsGrid>(this, 2 * gap);
+        main_sizer->Add(m_totals_grid->sizer(), wxSizerFlags(flags).Expand());
+        main_sizer->AddSpacer(FromDIP(10));
     }
-    main_sizer->AddSpacer(FromDIP(6));
+    else {
+        main_sizer->Add(w_rate_btn, flags);
+        m_totals = std::make_unique<GoldTotals>(this);
+        main_sizer->Add(m_totals->sizer(), wxSizerFlags(flags).Expand());
+        main_sizer->AddSpacer(FromDIP(6));
+    }
 
     // List. On the pages with items, what is below it takes only the height that
     // it needs. The others have details with several lines.
@@ -399,15 +393,28 @@ void GoldPanel::createControls()
         main_sizer->Add(w_list, g_flagsExpandBorder1);
     }
     // on a narrow window, the buttons go on two lines
-    wxWrapSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES);
+    // the last one on a line is extended, so that the rates are at the right end
+    const bool has_rates = (m_page == PAGE_JEWELLERY);
+    wxWrapSizer* button_sizer = new wxWrapSizer(wxHORIZONTAL, has_rates
+        ? wxREMOVE_LEADING_SPACES | wxEXTEND_LAST_ON_EACH_LINE
+        : wxREMOVE_LEADING_SPACES
+    );
     bottom_sizer->Add(button_sizer, wxSizerFlags(g_flagsExpandBorder1).Proportion(0));
+    // each has a sizer of its own then, or else the button itself gets wider
+    auto place = [button_sizer, has_rates]() -> wxSizer* {
+        if (!has_rates)
+            return button_sizer;
+        wxBoxSizer* sizer = new wxBoxSizer(wxHORIZONTAL);
+        button_sizer->Add(sizer, wxSizerFlags().CentreVertical());
+        return sizer;
+    };
 
     int btn_height = -1;
     for (size_t i = 0; i < m_command_a.size(); ++i) {
         const bool is_action = (m_command_a[i].kind == Command::KIND_ACTION);
         // the button that is not always there is the last one
         if (isItemPage() && is_action && m_command_a[i].action == GoldAction::PIECE_OWNED)
-            addSearch(w_bottom, button_sizer, btn_height);
+            addSearch(w_bottom, place(), btn_height);
         const bool is_attachments = (m_command_a[i].kind == Command::KIND_ATTACHMENTS);
         wxButton* btn = is_attachments
             ? new wxBitmapButton(w_bottom, wxID_ANY,
@@ -422,9 +429,16 @@ void GoldPanel::createControls()
             else
                 runCommand(m_command_a[i]);
         });
-        button_sizer->Add(btn, 0, wxRIGHT, 5);
+        place()->Add(btn, 0, wxRIGHT, 5);
         btn_height = btn->GetSize().GetHeight();
         m_command_a[i].btn = btn;
+    }
+    if (has_rates) {
+        wxBoxSizer* right_sizer = new wxBoxSizer(wxHORIZONTAL);
+        right_sizer->AddStretchSpacer();
+        right_sizer->Add(w_rate_btn, wxSizerFlags().CentreVertical().Border(wxRIGHT, 5));
+        button_sizer->Add(right_sizer, wxSizerFlags().CentreVertical());
+        w_rate_btn->MoveAfterInTabOrder(m_command_a.back().btn);
     }
 
     if (isItemPage()) {
@@ -739,11 +753,10 @@ void GoldPanel::refreshList()
             rate_text += wxString::Format("   |   %s: %s", Metal::name(metal), _t("No rate yet"));
     }
     set_button_label(w_rate_btn, rate_text);
-    m_totals->setToolTip(m_worth_text);
-    if (m_weights)
-        m_weights->setToolTip(m_worth_text);
-    if (m_others)
-        m_others->setToolTip(m_worth_text);
+    if (m_totals_grid)
+        m_totals_grid->setToolTip(m_worth_text);
+    else
+        m_totals->setToolTip(m_worth_text);
     w_list->doRefreshItems(select_id_a);
     this->Layout();
 }
@@ -1071,16 +1084,16 @@ void GoldPanel::loadJewellery()
         t.add(piece, f);
     }
 
-    // the first two lines always have the same figures
+    // the first two lines always have the same figures, also if they are zero
     const wxString gain_percent = percent(t.gain, t.cost);
-    m_totals->show({
+    const std::vector<GoldTotals::Item> total_item_a = {
         { _t("Total Items"), items_text(t.items, t.entries) },
         { _t("Total Cost"), money(t.cost) },
         { _t("Current Value"), money(t.value) },
         { _t("Profit/Loss"), money(t.gain) +
             (gain_percent.empty() ? wxString("") : wxString(" (" + gain_percent + ")")) },
         { _t("Left To Pay"), money(t.left) }
-    });
+    };
 
     // of the weights, the first four are always there
     std::vector<GoldTotals::Item> weight_item_a, other_item_a;
@@ -1093,12 +1106,11 @@ void GoldPanel::loadJewellery()
         CurrencyModel::instance().toString(t.diamond_ct, nullptr, 3)
     });
     weight_item_a.push_back({ _t("Total Pure Gold (24KT Eq.)"), header_grams(t.pure_gold) });
-    m_weights->show(weight_item_a);
 
     // the last line is there only if it has something to show
     if (t.melted > 0)
         other_item_a.push_back({ _t("Balance with Shops"), money(t.melted) });
-    m_others->show(other_item_a);
+    m_totals_grid->show({ total_item_a, weight_item_a, other_item_a });
 
     // a part of the jewellery is not what counts in the total worth
     if (filter().is_on() || (t.left <= 0 && t.melted <= 0))
