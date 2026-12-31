@@ -826,26 +826,36 @@ htmlWidgetAccounts::~htmlWidgetAccounts()
 {
 }
 
-// Jewellery & Gold
+// The first cell of a row: a name with a link.
+static wxString gold_name_cell(const wxString& link, const wxString& name)
+{
+    wxString text = name;
+    text.Replace("&", "&amp;");
+    text.Replace("<", "&lt;");
+    wxString sort_key = text;
+    sort_key.Replace("'", "&#39;");
+    return wxString::Format("<td sorttable_customkey='*%s*' nowrap><a href='%s' oncontextmenu='return false;' target='_blank'>%s</a></td>\n",
+        sort_key, link, text
+    );
+}
+
+// The last cell of a header, which shows or hides the rows.
+static wxString gold_toggle_cell(const wxString& id)
+{
+    return wxString::Format("<th nowrap class='text-right sorttable_nosort'><a id='%s_label' onclick=\"toggleTable('%s'); \" href='#%s' oncontextmenu='return false;'>[-]</a></th>\n",
+        id, id, id
+    );
+}
+
+// Gold savings plans, and below them digital gold and jewellery
 const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
 {
-    const bool only_today = PrefModel::instance().getIgnoreFutureTransactionsHomePage();
-    wxString body;
-    auto add_row = [&body](const wxString& link, const wxString& name, const wxString& detail, double value) {
-        wxString text = name;
-        text.Replace("&", "&amp;");
-        text.Replace("<", "&lt;");
-        wxString sort_key = text;
-        sort_key.Replace("'", "&#39;");
-        body += wxString::Format("<tr><td sorttable_customkey='*%s*' nowrap><a href='%s' oncontextmenu='return false;' target='_blank'>%s</a></td>\n",
-            sort_key, link, text
-        );
-        body += "<td class='text-right' nowrap>" + detail + "</td>\n";
-        body += wxString::Format("<td class='money' sorttable_customkey='%f' colspan='2' nowrap>%s</td></tr>\n",
-            value, CurrencyModel::instance().toCurrency(value)
-        );
-    };
+    return getPlansText(accounts) + getHeldText();
+}
 
+const wxString htmlWidgetGold::getPlansText(htmlWidgetAccounts& accounts)
+{
+    wxString body;
     for (const GoldPlan& plan : GoldPlan::find_all()) {
         const AccountData account_d = *plan.account_n();
         if (account_d.is_closed())
@@ -857,10 +867,65 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
         const double balance = (account_d.m_open_balance + stats.second) * rate;
         m_plans            += balance;
         m_plans_reconciled += (account_d.m_open_balance + stats.first) * rate;
-        add_row("acct:" + account_d.m_id.ToString(), account_d.m_name,
-            wxString::Format(_t("%d of %d instalments"), plan.state().paid, plan.m_months), balance
+        body += "<tr>" + gold_name_cell("acct:" + account_d.m_id.ToString(), account_d.m_name);
+        body += "<td class='text-right' nowrap>" +
+            wxString::Format(_t("%d of %d instalments"), plan.state().paid, plan.m_months) +
+            "</td>\n";
+        body += wxString::Format("<td class='money' sorttable_customkey='%f' colspan='2' nowrap>%s</td></tr>\n",
+            balance, CurrencyModel::instance().toCurrency(balance)
         );
     }
+    if (body.empty())
+        return "";
+
+    const wxString id = "GOLD_ACCOUNTS";
+    wxString output = R"(<div class="shadow">)";
+    output += "<table class = 'sortable table'>\n";
+    output += R"(<col style="width:50%"><col style="width:25%"><col style="width:25%">)";
+    output += "<thead><tr><th nowrap>\n" + GoldPanel::page_name(GoldPanel::PAGE_PLANS);
+    output += "</th><th class = 'text-right'>" + _t("Details") + "</th>\n";
+    output += "<th class = 'text-right'>" + _t("Value Today") + "</th>\n";
+    output += gold_toggle_cell(id);
+    output += "</tr></thead>\n";
+    output += wxString::Format("<tbody id = '%s'>\n", id);
+    output += body;
+    output += "</tbody><tfoot><tr class ='total'><td>" + _t("Total:") + "</td>\n<td></td>\n";
+    output += "<td class='money' colspan='2'>" + CurrencyModel::instance().toCurrency(m_plans) +
+        "</td></tr></tfoot></table>\n</div>";
+    return output;
+}
+
+// The columns are those of the stocks, with a quantity. All is in the base currency.
+const wxString htmlWidgetGold::getHeldText()
+{
+    const bool only_today = PrefModel::instance().getIgnoreFutureTransactionsHomePage();
+    double total_gain = 0.0, total_market = 0.0, total_balance = 0.0;
+    wxString body;
+    auto money_cell = [](double value, bool is_last = false) {
+        return wxString::Format("<td %sclass='money' sorttable_customkey='%f'>%s</td>\n",
+            is_last ? "colspan='2' " : "", value, CurrencyModel::instance().toCurrency(value)
+        );
+    };
+    // is_owned: there is a gain and a market value
+    auto add_row = [&](const wxString& link, const wxString& name,
+        const wxString& quantity, double quantity_order,
+        bool is_owned, double gain, double market, double balance
+    ) {
+        // no "-0.00"
+        if (std::abs(balance) < 0.005)
+            balance = 0.0;
+        total_gain    += gain;
+        total_market  += market;
+        total_balance += balance;
+        body += "<tr>" + gold_name_cell(link, name);
+        body += wxString::Format("<td class='text-right' sorttable_customkey='%f' nowrap>%s</td>\n",
+            quantity_order, quantity
+        );
+        const wxString blank = "<td sorttable_customkey='0'></td>\n";
+        body += is_owned ? money_cell(gain) : blank;
+        body += is_owned ? money_cell(market) : blank;
+        body += money_cell(balance) + money_cell(market + balance, true) + "</tr>\n";
+    };
 
     for (const DigitalGold& gold : DigitalGold::find_all()) {
         const AccountData account_d = *gold.account_n();
@@ -873,61 +938,71 @@ const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
             ? AccountModel::instance().get_data_balance_to_date(account_d, mmDate::today())
             : AccountModel::instance().get_data_balance(account_d);
         const DigitalGold::Held held = gold.held();
-        const double value = (held.value + cash) * rate;
-        m_digital += value;
+        m_digital += (held.value + cash) * rate;
         add_row("stock:" + account_d.m_id.ToString(), account_d.m_name,
             held.grams < 0.00005
                 ? wxString("")
                 : wxString(CurrencyModel::instance().toString(held.grams, nullptr, 3) + " g"),
-            value
+            held.grams, true,
+            (held.value - held.cost) * rate, held.value * rate, cash * rate
         );
     }
 
-    int count = 0;
+    // the figures of the page of the jewellery
+    JewelleryTotals totals;
     double given = 0.0;
     for (const AssetData& asset_d : GoldPiece::find_all()) {
         const double value = AssetModel::instance().get_data_value(asset_d).second;
         const GoldPiece piece = GoldPiece::find(asset_d.m_id);
         if (piece.is_given())
             given += value;
-        else
+        else {
             m_jewellery += value;
-        if (piece.is_owned())
-            count += piece.m_qty;
+            totals.add(piece, piece.figures(asset_d));
+        }
     }
-    // also what shops owe for jewellery, and what is still to be paid
-    if (count > 0 || std::abs(m_jewellery) >= 0.005)
+    // The balance is what shops owe for jewellery, less what is still to be paid. It
+    // is worked out from the total, so that the row always agrees with the assets.
+    if (totals.items > 0 || std::abs(m_jewellery) >= 0.005)
         add_row(wxString::Format("gold:%d", static_cast<int>(GoldPanel::PAGE_JEWELLERY)),
-            _t("Jewellery"),
-            wxString::Format(wxPLURAL("%d item", "%d items", count), count), m_jewellery
+            GoldPanel::page_name(GoldPanel::PAGE_JEWELLERY),
+            wxString::Format(wxPLURAL("%d item", "%d items", totals.items), totals.items),
+            totals.items, true,
+            totals.gain, totals.value, m_jewellery - totals.value
         );
     // a gift for somebody is not the user's, but it may still have to be paid
     if (std::abs(given) >= 0.005)
         add_row(wxString::Format("gold:%d", static_cast<int>(GoldPanel::PAGE_GIFTS)),
-            _t("Gifts Given"), _t("Left to Pay"), given
+            GoldPanel::page_name(GoldPanel::PAGE_GIFTS),
+            _t("Left to Pay"), 0.0, false, 0.0, 0.0, given
         );
     m_jewellery += given;
 
     if (body.empty())
         return "";
 
-    const wxString id = "GOLD_ACCOUNTS";
-    wxString title = GoldPanel::page_name(GoldPanel::PAGE_ALL);
+    const wxString id = "GOLD_HELD";
+    wxString title = _t("Digital Gold & Jewellery");
     title.Replace("&", "&amp;");
+    wxString balance_tip = _t("Cash in the digital gold account. For jewellery: what shops owe you, less what is left to pay.");
+    balance_tip.Replace("'", "&#39;");
     wxString output = R"(<div class="shadow">)";
     output += "<table class = 'sortable table'>\n";
-    output += R"(<col style="width:50%"><col style="width:25%"><col style="width:25%">)";
-    output += "<thead><tr><th nowrap>\n" + title;
-    output += "</th><th class = 'text-right'>" + _t("Details") + "</th>\n";
-    output += "<th class = 'text-right'>" + _t("Value Today") + "</th>\n";
-    output += wxString::Format("<th nowrap class='text-right sorttable_nosort'><a id='%s_label' onclick=\"toggleTable('%s'); \" href='#%s' oncontextmenu='return false;'>[-]</a></th>\n"
-        , id, id, id);
-    output += "</tr></thead>\n";
-    output += wxString::Format("<tbody id = '%s'>\n", id);
+    output += "<thead><tr class='active'><th>" + title + "</th>\n";
+    output += "<th class='text-right'>" + _t("Quantity") + "</th>\n";
+    output += "<th class='text-right'>" + _t("Gain/Loss") + "</th>\n";
+    output += "<th class='text-right'>" + _t("Market Value") + "</th>\n";
+    output += "<th class='text-right' title='" + balance_tip + "'>" + _t("Balance") + "</th>\n";
+    output += "<th class='text-right'>" + _t("Total") + "</th>\n";
+    output += gold_toggle_cell(id);
+    output += wxString::Format("</tr></thead>\n<tbody id='%s'>\n", id);
     output += body;
-    output += "</tbody><tfoot><tr class ='total'><td>" + _t("Total:") + "</td>\n<td></td>\n";
-    output += "<td class='money' colspan='2'>" +
-        CurrencyModel::instance().toCurrency(m_plans + m_digital + m_jewellery) +
+    // grams and items cannot be added
+    output += "</tbody><tfoot><tr class='total'><td>" + _t("Total:") + "</td>\n<td></td>\n";
+    for (double value : { total_gain, total_market, total_balance })
+        output += "<td class='money'>" + CurrencyModel::instance().toCurrency(value) + "</td>\n";
+    output += "<td colspan='2' class='money'>" +
+        CurrencyModel::instance().toCurrency(m_digital + m_jewellery) +
         "</td></tr></tfoot></table>\n</div>";
     return output;
 }

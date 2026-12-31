@@ -134,7 +134,11 @@ private:
     double m_digital = 0.0;
     double m_jewellery = 0.0;
 
+    auto getPlansText(htmlWidgetAccounts& accounts) -> const wxString;
+    auto getHeldText() -> const wxString;
+
 public:
+    // two tables: the plans; and digital gold with jewellery
     const wxString getHTMLText(htmlWidgetAccounts& accounts);
     double get_plans() const { return m_plans; }
     double get_plans_reconciled() const { return m_plans_reconciled; }
