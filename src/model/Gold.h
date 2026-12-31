@@ -136,6 +136,8 @@ struct DigitalGold
 
 struct GoldPiece
 {
+    enum DIAMOND { DIAMOND_UNKNOWN = 0, DIAMOND_LAB, DIAMOND_NATURAL, DIAMOND_SIZE };
+
     // What is worked out from the typed fields of a bill. It is never stored.
     struct Bill
     {
@@ -220,6 +222,11 @@ struct GoldPiece
     double   m_diamond_cost = 0.0;
     double   m_stone_ct     = 0.0;
     double   m_stone_cost   = 0.0;
+    DIAMOND  m_diamond_type = DIAMOND_UNKNOWN;
+    // What the user thinks that the stones would bring today. They are only shown
+    // where the piece is edited, and they never count in a value or a total.
+    double   m_diamond_recovery = 0.0;
+    double   m_stone_recovery   = 0.0;
     double   m_making       = 0.0;
     double   m_extra        = 0.0;   // hallmark, etc.
     double   m_discount     = 0.0;
@@ -273,7 +280,8 @@ struct GoldPiece
         return asset_d.m_type.id() == AssetType::e_jewellery;
     }
     static auto find_all() -> AssetModel::DataA;
-
+    // empty if it is not known
+    static auto diamond_name(DIAMOND type) -> const wxString;
 
     // what was sold, given, exchanged or returned
     bool is_out() const { return !m_out_date.empty(); }

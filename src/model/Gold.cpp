@@ -500,6 +500,12 @@ static GoldPiece parse_piece(int64 asset_id, const wxString& value)
     read_number("DIAMOND_COST", piece.m_diamond_cost);
     read_number("STONE_CT",     piece.m_stone_ct);
     read_number("STONE_COST",   piece.m_stone_cost);
+    wxString diamond;
+    read_text(  "DIAMOND_TYPE", diamond);
+    piece.m_diamond_type = (diamond == "LAB") ? GoldPiece::DIAMOND_LAB :
+        (diamond == "NATURAL") ? GoldPiece::DIAMOND_NATURAL : GoldPiece::DIAMOND_UNKNOWN;
+    read_number("DIAMOND_RECOVERY", piece.m_diamond_recovery);
+    read_number("STONE_RECOVERY",   piece.m_stone_recovery);
     read_number("MAKING",       piece.m_making);
     read_number("EXTRA",        piece.m_extra);
     read_number("DISCOUNT",     piece.m_discount);
@@ -612,6 +618,12 @@ AssetModel::DataA GoldPiece::find_all()
 }
 
 
+const wxString GoldPiece::diamond_name(DIAMOND type)
+{
+    return (type == DIAMOND_LAB) ? wxString(_t("Lab-grown")) :
+        (type == DIAMOND_NATURAL) ? wxString(_t("Natural")) : wxString("");
+}
+
 bool GoldPiece::save() const
 {
     StringBuffer json_buffer;
@@ -648,6 +660,12 @@ bool GoldPiece::save() const
     write_number("DIAMOND_COST", m_diamond_cost);
     write_number("STONE_CT",     m_stone_ct);
     write_number("STONE_COST",   m_stone_cost);
+    if (m_diamond_type != DIAMOND_UNKNOWN)
+        write_text("DIAMOND_TYPE", m_diamond_type == DIAMOND_LAB ? "LAB" : "NATURAL");
+    if (m_diamond_recovery > 0)
+        write_number("DIAMOND_RECOVERY", m_diamond_recovery);
+    if (m_stone_recovery > 0)
+        write_number("STONE_RECOVERY", m_stone_recovery);
     write_number("MAKING",       m_making);
     write_number("EXTRA",        m_extra);
     write_number("DISCOUNT",     m_discount);

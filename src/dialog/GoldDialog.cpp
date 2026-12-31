@@ -22,7 +22,13 @@
 #include <cmath>
 #include <map>
 
+#include <wx/display.h>
+#include <wx/radiobut.h>
+#include <wx/scrolwin.h>
+#include <wx/statbmp.h>
+
 #include "base/_constants.h"
+#include "base/mmUserColor.h"
 #include "util/_simple.h"
 #include "util/_util.h"
 #include "util/mmAttachment.h"
@@ -130,13 +136,14 @@ static Box add_box(wxDialog* dlg, wxSizer* sizer, const wxString& title)
 }
 
 // The labels of fields that must be filled are bold.
-static void add_label(
+static wxStaticText* add_label(
     wxWindow* win, wxSizer* sizer, const wxString& text, bool is_needed = false
 ) {
     wxStaticText* label = new wxStaticText(win, wxID_STATIC, text);
     if (is_needed)
         label->SetFont(win->GetFont().Bold());
     sizer->Add(label, g_flagsH);
+    return label;
 }
 
 // A field that cannot be changed.
@@ -1139,6 +1146,22 @@ static wxStaticText* add_result(
     return label;
 }
 
+// Each window with a sizer, from the outer to the inner ones.
+static void layout_all(wxWindow* win)
+{
+    if (win->GetSizer())
+        win->Layout();
+    for (wxWindow* child : win->GetChildren())
+        layout_all(child);
+}
+
+// After something in a scrolled window was shown, hidden, or became wider.
+static void layout_body(wxScrolledWindow* body)
+{
+    body->FitInside();
+    layout_all(body);
+}
+
 static void set_result(wxStaticText* label, const wxString& text)
 {
     label->SetLabelText(text);
@@ -1147,6 +1170,11 @@ static void set_result(wxStaticText* label, const wxString& text)
     if (width > label->GetMinSize().x) {
         label->SetMinSize(wxSize(width, -1));
         label->InvalidateBestSize();
+        for (wxWindow* win = label->GetParent(); win && !win->IsTopLevel(); win = win->GetParent()) {
+            wxScrolledWindow* body = dynamic_cast<wxScrolledWindow*>(win);
+            if (body)
+                return layout_body(body);
+        }
         wxWindow* dlg = wxGetTopLevelParent(label);
         if (dlg && dlg->GetSizer())
             dlg->GetSizer()->SetSizeHints(dlg);
@@ -1381,6 +1409,8 @@ struct GoldPayment
             date == other.date && std::abs(amount - other.amount) < s_cent;
     }
     auto source_name() const -> wxString;
+    // how it was paid; it is known from the source, and it is not stored
+    auto mode_name() const -> wxString;
 };
 
 wxString GoldPayment::source_name() const
@@ -1392,6 +1422,29 @@ wxString GoldPayment::source_name() const
     const AssetData* asset_n = AssetModel::instance().get_idN_data_n(source_id);
     return (asset_n ? asset_n->m_name : wxString("?")) + " (" +
         GoldPiece::find(source_id).status_name(false) + ")";
+}
+
+wxString GoldPayment::mode_name() const
+{
+    if (kind == PLAN)
+        return _t("Gold Plan");
+    if (kind == MELTED)
+        return _t("Exchange");
+    if (kind == ROUND_OFF)
+        return _t("Round Off");
+    const AccountData* account_n = AccountModel::instance().get_idN_data_n(source_id);
+    if (!account_n)
+        return "";
+    switch (mmNavigatorList::instance().getTypeIdFromDBName(account_n->m_type_, -1)) {
+    case mmNavigatorItem::TYPE_ID_CHECKING:
+        return _t("Bank");
+    case mmNavigatorItem::TYPE_ID_CASH:
+        return _t("Cash");
+    case mmNavigatorItem::TYPE_ID_CREDIT_CARD:
+        return _t("Credit Card");
+    default:
+        return wxGetTranslation(account_n->m_type_);
+    }
 }
 
 // Something that can pay, with the most that it can give.
@@ -1631,6 +1684,88 @@ void GoldPaymentDialog::onOk(wxCommandEvent& WXUNUSED(event))
 
 // -- GoldPieceDialog
 
+// One of the numbered boxes. Its fields are on a panel with a vertical sizer.
+static wxPanel* add_section(
+    wxWindow* win, wxSizer* sizer, const wxString& title, wxSizer*& content
+) {
+    wxStaticBox* frame = new wxStaticBox(win, wxID_ANY, title);
+    // only the title is bold
+    frame->SetOwnFont(win->GetFont().Bold());
+    wxStaticBoxSizer* box_sizer = new wxStaticBoxSizer(frame, wxVERTICAL);
+    sizer->Add(box_sizer, wxSizerFlags().Expand().Border(wxALL, 5));
+    wxPanel* panel = new wxPanel(frame, wxID_STATIC);
+    box_sizer->Add(panel, wxSizerFlags(1).Expand().Border(wxALL, 2));
+    content = new wxBoxSizer(wxVERTICAL);
+    panel->SetSizer(content);
+    return panel;
+}
+
+// A column of labels and a column of fields; it is not on a panel of its own.
+static wxFlexGridSizer* add_fields(wxSizer* sizer, int proportion)
+{
+    wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 0, 0);
+    grid->AddGrowableCol(1, 1);
+    sizer->Add(grid, wxSizerFlags(proportion).Expand());
+    return grid;
+}
+
+// Above a part of a box.
+static void add_heading(wxWindow* win, wxSizer* sizer, const wxString& text)
+{
+    wxStaticText* label = new wxStaticText(win, wxID_STATIC, text);
+    label->SetFont(win->GetFont().Bold());
+    sizer->Add(label, g_flagsV);
+}
+
+// Two of them are side by side in a box.
+static void make_narrow(wxWindow* field, int width)
+{
+    field->SetMinSize(field->FromDIP(wxSize(width, -1)));
+}
+
+// A calculated amount in a list of amounts. The rows are lower than those of the
+// fields.
+static wxStaticText* add_amount_row(
+    wxWindow* win, wxSizer* grid, const wxString& text, bool is_bold = false
+) {
+    const wxFont font = is_bold ? win->GetFont().Bold() : win->GetFont();
+    wxStaticText* name = new wxStaticText(win, wxID_STATIC, text);
+    name->SetFont(font);
+    grid->Add(name, wxSizerFlags().CentreVertical().Border(wxALL, 3));
+    wxStaticText* label = new wxStaticText(win, wxID_STATIC, "-",
+        wxDefaultPosition, win->FromDIP(wxSize(110, -1)), wxALIGN_RIGHT | wxST_NO_AUTORESIZE
+    );
+    label->SetFont(font);
+    grid->Add(label, wxSizerFlags()
+        .Align(wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL).Border(wxALL, 3)
+    );
+    return label;
+}
+
+// The same for a sum, on a panel that gets a colour.
+static wxStaticText* add_sum_row(
+    wxWindow* win, wxSizer* sizer, const wxString& text, wxPanel*& panel
+) {
+    panel = new wxPanel(win, wxID_STATIC);
+    sizer->Add(panel, wxSizerFlags().Expand().Border(wxTOP | wxBOTTOM, 2));
+    wxFlexGridSizer* grid = new wxFlexGridSizer(0, 2, 0, 0);
+    grid->AddGrowableCol(1, 1);
+    panel->SetSizer(grid);
+    return add_amount_row(panel, grid, text, true);
+}
+
+// The theme has set other colours before. The text is black or white.
+static void colour_panel(wxPanel* panel, const wxColour& colour)
+{
+    const wxColour text_colour = *mmUserColor::bestFontColor(colour);
+    panel->SetBackgroundColour(colour);
+    for (wxWindow* child : panel->GetChildren()) {
+        child->SetBackgroundColour(colour);
+        child->SetForegroundColour(text_colour);
+    }
+    panel->Refresh();
+}
+
 // Add a piece of jewellery or a coin: bought (also with a gold plan), received
 // as a gift, or made of digital gold. It also changes the details and the
 // payments of a piece.
@@ -1655,21 +1790,36 @@ private:
     wxArrayInt64 m_gold_id_a;
     std::vector<mmTextCtrl*> m_number_a;    // the fields that may be blank
     bool m_is_att_opened = false;
+    bool m_is_exchange   = false;   // old jewellery pays a part of the bill
+
+    // the window: two columns of boxes, which are scrolled
+    wxScrolledWindow* w_body       = nullptr;
+    wxBoxSizer*   m_column_sizer   = nullptr;
+    wxBoxSizer*   m_left_sizer     = nullptr;
+    wxBoxSizer*   m_right_sizer    = nullptr;
+    wxButton*     w_notes_btn      = nullptr;
+    wxPanel*      w_notes_panel    = nullptr;
+    // what has its own colour in all themes
+    std::vector<std::pair<wxPanel*, wxColour>> m_colour_a;
 
     // piece
     wxTextCtrl*   w_name_text      = nullptr;
     wxComboBox*   w_category_combo = nullptr;
     wxComboBox*   w_owner_combo    = nullptr;
     wxSpinCtrl*   w_qty_spin       = nullptr;
+    wxStaticText* w_date_label     = nullptr;
     mmDatePicker* w_date_picker    = nullptr;
     wxChoice*     w_metal_choice   = nullptr;
     wxChoice*     w_purity_choice  = nullptr;
     mmTextCtrl*   w_weight_text    = nullptr;
     mmTextCtrl*   w_gross_text     = nullptr;
+    wxChoice*     w_diamond_choice = nullptr;
     mmTextCtrl*   w_diamond_ct     = nullptr;
     mmTextCtrl*   w_diamond_text   = nullptr;
+    mmTextCtrl*   w_diamond_back   = nullptr;
     mmTextCtrl*   w_stone_ct       = nullptr;
     mmTextCtrl*   w_stone_text     = nullptr;
+    mmTextCtrl*   w_stone_back     = nullptr;
     wxTextCtrl*   w_notes_text     = nullptr;
     // bill
     wxComboBox*   w_shop_combo     = nullptr;
@@ -1683,12 +1833,18 @@ private:
     mmTextCtrl*   w_price_text     = nullptr;
     mmTextCtrl*   w_total_text     = nullptr;
     wxStaticText* w_gold_label     = nullptr;
-    wxStaticText* w_stones_label   = nullptr;
+    wxStaticText* w_diamond_label  = nullptr;
+    wxStaticText* w_stone_label    = nullptr;
+    wxStaticText* w_stones_label   = nullptr;   // from the price before discount
+    wxStaticText* w_making_label   = nullptr;
+    wxStaticText* w_extra_label    = nullptr;
     wxStaticText* w_subtotal_label = nullptr;
+    wxStaticText* w_discount_label = nullptr;
     wxStaticText* w_taxable_label  = nullptr;
     wxStaticText* w_gst_label      = nullptr;
     wxStaticText* w_round_label    = nullptr;
-    // payment
+    wxStaticText* w_final_label    = nullptr;
+    // how it was got
     wxChoice*     w_how_choice     = nullptr;
     // a gift that was received
     wxPanel*      w_gift_panel     = nullptr;
@@ -1709,6 +1865,10 @@ private:
     mmDatePicker* w_out_date_picker = nullptr;
     // what was paid
     wxPanel*      w_pay_panel      = nullptr;
+    wxStaticText* w_no_pay_label   = nullptr;
+    wxRadioButton* w_exchange_yes  = nullptr;
+    wxRadioButton* w_exchange_no   = nullptr;
+    wxPanel*      w_exchange_panel = nullptr;
     wxChoice*     w_gold_choice    = nullptr;
     mmTextCtrl*   w_grams_text     = nullptr;
     wxListCtrl*   w_payment_list   = nullptr;
@@ -1717,10 +1877,21 @@ private:
     wxButton*     w_remove_btn     = nullptr;
     mmTextCtrl*   w_old_gold_text  = nullptr;
     wxStaticText* w_total_label    = nullptr;
+    wxStaticText* w_credit_label   = nullptr;
+    wxStaticText* w_net_label      = nullptr;
     wxStaticText* w_paid_label     = nullptr;
     wxStaticText* w_left_label     = nullptr;
+    wxPanel*      w_status_panel   = nullptr;
+    wxStaticText* w_status_label   = nullptr;
     wxCheckBox*   w_outside_check  = nullptr;
+    // the value today
+    wxStaticText* w_rate_label     = nullptr;
+    wxStaticText* w_metal_label    = nullptr;
+    wxStaticText* w_back_label     = nullptr;
     wxStaticText* w_value_label    = nullptr;
+    wxStaticText* w_recovery_label = nullptr;
+    wxStaticText* w_own_cost_label = nullptr;
+    wxStaticText* w_own_hint_label = nullptr;
 
 public:
     // id: plan (new), asset (edit), or digital gold account (mint); or -1
@@ -1732,9 +1903,19 @@ private:
     void loadPayments();
     void addPlanPayment(int64 plan_id);
     void createControls(int64 id);
-    void createPieceBox(wxSizer* row_sizer);
-    void createBillBox(wxSizer* row_sizer);
-    void createPaymentBox(wxSizer* row_sizer, int64 id);
+    // the boxes, in the order of their numbers
+    void createPurchaseBox(int64 id);
+    void createPieceBox();
+    void createStoneBox();
+    void createBillBox();
+    void createPaymentBox();
+    void createValueBox();
+    void createNotes(wxSizer* sizer);
+    // one or two columns, for a width of the body
+    void setColumns(int width);
+    void fitWindow();
+    void toggleNotes(bool is_shown);
+    void onWheel(wxMouseEvent& event);
     bool is_gift() const { return m_how == HOW_GIFT; }
     void onHow();
     void updateHow();
@@ -1745,6 +1926,11 @@ private:
     void suggestQty();
     auto typedPiece() const -> GoldPiece;
     void updateBill();
+    void updateStatus(bool is_known, double paid, double left);
+    // The estimates of the last box. They are not saved as a value of the piece.
+    void updateValue(const GoldPiece& piece, const GoldPiece::Bill& b);
+    // of the digital gold that it is made of
+    double digitalCost() const;
 
     // the payments
     static double sum(
@@ -1757,9 +1943,12 @@ private:
     int  selectedPayment() const;
     void showPayments();
     void updateButtons();
-    void onAddPayment();
+    void onAddPayment(GoldPayment::KIND kind = GoldPayment::ACCOUNT);
     void onChangePayment();
     void onRemovePayment();
+    // what the shop gives for old jewellery
+    double exchangeCredit(const GoldPiece& piece) const;
+    void onExchange(bool is_exchange);
     void onAttachments();
     void onCancel(wxCommandEvent& event);
     auto old_n(const GoldPayment& payment) const -> const GoldPayment*;
@@ -1802,11 +1991,60 @@ GoldPieceDialog::GoldPieceDialog(wxWindow* parent_win, MODE mode, int64 id) :
         m_mode == MODE_NEW  ? _t("Add Jewellery") :
         m_mode == MODE_EDIT ? (m_piece.is_given() ? _t("Edit Gift") : _t("Edit Jewellery")) :
         m_mode == MODE_GIVE ? _t("Buy a Gift for Someone") :
-                              _t("Make Coin or Jewellery")
+                              _t("Make Coin or Jewellery"),
+        wxDefaultPosition, wxDefaultSize,
+        wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxMAXIMIZE_BOX
     );
     createControls(id);
-    finish_dialog(this);
-    w_name_text->SetFocus();
+    SetIcon(mmPath::getProgramIcon());
+    mmThemeAutoColour(this);
+    for (const auto& colour : m_colour_a)
+        colour_panel(colour.first, colour.second);
+    // also the colour of the status
+    updateBill();
+    fitWindow();
+    Centre();
+    if (m_mode == MODE_EDIT)
+        w_name_text->SetFocus();
+    else
+        w_date_picker->SetFocus();
+}
+
+// The columns are side by side if there is space for both.
+void GoldPieceDialog::setColumns(int width)
+{
+    // both have the same width
+    const int needed = 2 * std::max(
+        m_left_sizer->GetMinSize().x, m_right_sizer->GetMinSize().x
+    ) + wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, this);
+    const bool is_wide = (width >= needed);
+    if ((m_column_sizer->GetOrientation() == wxHORIZONTAL) == is_wide)
+        return;
+    m_column_sizer->SetOrientation(is_wide ? wxHORIZONTAL : wxVERTICAL);
+    for (wxSizer* sizer : { m_left_sizer, m_right_sizer })
+        m_column_sizer->GetItem(sizer)->SetProportion(is_wide ? 1 : 0);
+}
+
+// As large as its boxes, but not larger than the screen. The rest is scrolled.
+void GoldPieceDialog::fitWindow()
+{
+    const wxSize area  = wxDisplay(GetParent()).GetClientArea().GetSize();
+    const wxSize frame = GetSize() - GetClientSize();
+    const wxSize most  = area - frame;
+    const wxSize body_min = FromDIP(wxSize(480, 220));
+    w_body->SetMinSize(body_min);
+    const wxSize least = GetSizer()->GetMinSize();
+
+    setColumns(most.x);
+    const wxSize body = w_body->GetSizer()->GetMinSize();
+    const int bar = wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, this);
+    SetMinClientSize(wxSize(std::min(least.x, most.x), std::min(least.y, most.y)));
+    SetClientSize(
+        std::min(std::max(body.x + bar, least.x), most.x),
+        std::min(body.y + least.y - body_min.y, most.y)
+    );
+    Layout();
+    layout_body(w_body);
 }
 
 // The payments that were saved, also those that were changed in the accounts.
@@ -1887,14 +2125,62 @@ void GoldPieceDialog::addPlanPayment(int64 plan_id)
 
 void GoldPieceDialog::createControls(int64 id)
 {
-    wxSizer* row_sizer = add_box_row(this);
-    createPieceBox(row_sizer);
-    createBillBox(row_sizer);
-    createPaymentBox(row_sizer, id);
-    add_buttons(this, GetSizer());
+    wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
+    SetSizer(main_sizer);
+    wxBoxSizer* title_sizer = new wxBoxSizer(wxHORIZONTAL);
+    main_sizer->Add(title_sizer, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, 5));
+    title_sizer->Add(new wxStaticBitmap(this, wxID_ANY,
+        mmImage::bitmapBundle(mmImage::png::JEWELLERY, 24)
+    ), g_flagsH);
+    wxStaticText* title = new wxStaticText(this, wxID_STATIC,
+        m_mode == MODE_NEW ? wxString(_t("Jewellery Purchase Entry")) : GetTitle()
+    );
+    title->SetFont(GetFont().Larger().Bold());
+    title_sizer->Add(title, g_flagsH);
+
+    w_body = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+        wxHSCROLL | wxVSCROLL | wxTAB_TRAVERSAL
+    );
+    w_body->SetScrollRate(FromDIP(10), FromDIP(10));
+    main_sizer->Add(w_body, wxSizerFlags(1).Expand());
+    wxBoxSizer* body_sizer = new wxBoxSizer(wxVERTICAL);
+    w_body->SetSizer(body_sizer);
+    m_column_sizer = new wxBoxSizer(wxHORIZONTAL);
+    body_sizer->Add(m_column_sizer, wxSizerFlags().Expand());
+    m_left_sizer = new wxBoxSizer(wxVERTICAL);
+    m_column_sizer->Add(m_left_sizer, wxSizerFlags(1).Expand());
+    m_right_sizer = new wxBoxSizer(wxVERTICAL);
+    m_column_sizer->Add(m_right_sizer, wxSizerFlags(1).Expand());
+    w_body->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+        // with the scroll bar, so that it does not depend on whether there is one
+        setColumns(w_body->GetSize().x);
+        event.Skip();
+    });
+
+    // the key Tab follows this order
+    createPurchaseBox(id);
+    createPieceBox();
+    createStoneBox();
+    createBillBox();
+    createPaymentBox();
+    createValueBox();
+    createNotes(body_sizer);
+    add_buttons(this, main_sizer);
+
+    // The wheel scrolls the boxes. It must not change a value by accident.
+    for (wxWindow* field : std::vector<wxWindow*>{
+        w_how_choice, w_gold_choice, w_shop_combo, w_billing_combo, w_from_combo,
+        w_gift_occasion, w_given_to_combo, w_give_occasion, w_out_to_combo, w_out_occasion,
+        w_category_combo, w_owner_combo, w_qty_spin, w_metal_choice, w_purity_choice,
+        w_diamond_choice
+    }) {
+        if (field)
+            field->Bind(wxEVT_MOUSEWHEEL, &GoldPieceDialog::onWheel, this);
+    }
 
     for (mmTextCtrl* text : {
         w_weight_text, w_gross_text, w_diamond_ct, w_diamond_text, w_stone_ct, w_stone_text,
+        w_diamond_back, w_stone_back,
         w_rate_text, w_making_text, w_extra_text, w_discount_text, w_gst_text,
         w_price_text, w_total_text, w_old_gold_text,
         w_gift_gold_text, w_gift_text
@@ -1918,6 +2204,13 @@ void GoldPieceDialog::createControls(int64 id)
         updateBill();
     });
     w_purity_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { updateBill(); });
+    if (w_gold_choice) {
+        w_gold_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { updateBill(); });
+        w_grams_text->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
+            updateBill();
+            event.Skip();
+        });
+    }
     m_is_qty_auto = (m_mode != MODE_EDIT);
     w_category_combo->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
         suggestQty();
@@ -1945,6 +2238,8 @@ void GoldPieceDialog::createControls(int64 id)
     w_add_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAddPayment(); });
     w_change_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onChangePayment(); });
     w_remove_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onRemovePayment(); });
+    w_exchange_yes->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent&) { onExchange(true); });
+    w_exchange_no->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent&) { onExchange(false); });
     w_payment_list->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent&) { onChangePayment(); });
     w_payment_list->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { updateButtons(); });
     w_payment_list->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { updateButtons(); });
@@ -1992,8 +2287,7 @@ void GoldPieceDialog::onHow()
     m_how = how;
     updateHow();
     updateBill();
-    GetSizer()->SetSizeHints(this);
-    Layout();
+    layout_body(w_body);
 }
 
 // Show only the fields that are needed.
@@ -2004,6 +2298,17 @@ void GoldPieceDialog::updateHow()
     if (w_give_panel)
         w_give_panel->Show(m_how == HOW_GIVE);
     w_pay_panel->Show(m_how != HOW_GIFT);
+    w_no_pay_label->Show(m_how == HOW_GIFT);
+    w_date_label->SetLabelText(m_how == HOW_GIFT ? _t("Date Received") : _t("Purchase Date"));
+}
+
+void GoldPieceDialog::onWheel(wxMouseEvent& event)
+{
+    if (event.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL)
+        return;
+    int x = 0, y = 0;
+    w_body->GetViewStart(&x, &y);
+    w_body->Scroll(x, std::max(y + (event.GetWheelRotation() > 0 ? -5 : 5), 0));
 }
 
 // The value of the metal with the rate of the day it was received.
@@ -2051,87 +2356,18 @@ void GoldPieceDialog::suggestQty()
     w_qty_spin->SetValue(is_pair ? 2 : 1);
 }
 
-void GoldPieceDialog::createPieceBox(wxSizer* row_sizer)
+void GoldPieceDialog::createPurchaseBox(int64 id)
 {
     const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
-    const Box box = add_box(this, row_sizer, _t("Jewellery Details"));
-    wxWindow* panel = box.panel;
-    wxFlexGridSizer* grid = box.grid;
+    wxSizer* content = nullptr;
+    wxPanel* panel = add_section(w_body, m_left_sizer, "1.  " + wxString(_t("Purchase Details")), content);
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    content->Add(row_sizer, wxSizerFlags().Expand());
+    wxFlexGridSizer* grid = add_fields(row_sizer, 1);
 
-    add_label(panel, grid, _t("Item Name"), true);
-    w_name_text = add_text(panel, grid, m_asset_d.m_name);
-
-    add_label(panel, grid, _t("Jewellery Type"));
-    w_category_combo = add_combo(panel, grid, m_piece.m_category,
-        GoldNames::find_all(GoldNames::TYPES)
-    );
-    mmToolTip(w_category_combo, _t("Choose a type, or type a new one. It is then in the list the next time."));
-    add_label(panel, grid, _t("Quantity"));
-    w_qty_spin = new wxSpinCtrl(panel, wxID_ANY, "",
-        wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 9999, m_piece.m_qty
-    );
-    mmToolTip(w_qty_spin, _t("How many items this entry has, e.g., 2 for a pair of earrings. The weights, the bill and the values are for all of them together."));
-    grid->Add(w_qty_spin, g_flagsExpand);
-    add_label(panel, grid, _t("Belongs To"));
-    w_owner_combo = add_combo(panel, grid, m_piece.m_owner,
-        GoldNames::find_all(GoldNames::PERSONS)
-    );
-
-    add_label(panel, grid, _t("Metal and Purity"));
-    wxBoxSizer* metal_sizer = new wxBoxSizer(wxHORIZONTAL);
-    w_metal_choice = new wxChoice(panel, wxID_ANY);
-    for (int i = 0; i < Metal::COUNT; ++i)
-        w_metal_choice->Append(Metal::name(static_cast<Metal::ID>(i)));
-    w_metal_choice->SetSelection(m_piece.m_metal);
-    // it is made of digital gold
-    w_metal_choice->Enable(!m_piece.m_is_minted);
-    metal_sizer->Add(w_metal_choice, wxSizerFlags(1).Expand());
-    w_purity_choice = new wxChoice(panel, wxID_ANY);
-    // also for the longer names of the other metals
-    w_purity_choice->SetMinSize(FromDIP(wxSize(105, -1)));
-    metal_sizer->Add(w_purity_choice, wxSizerFlags(1).Expand().Border(wxLEFT, 5));
-    fillPurities(m_mode == MODE_EDIT ? m_piece.purity() :
-        m_mode == MODE_MINT ? 24.0 : Metal::usual_purity(metal())
-    );
-    grid->Add(metal_sizer, g_flagsExpand);
-
-    add_label(panel, grid, _t("Gross Weight (Grams)"));
-    w_gross_text = add_grams(panel, grid, m_piece.m_gross);
-    mmToolTip(w_gross_text, _t("The whole piece, with its stones"));
-    add_label(panel, grid, _t("Net Weight (Grams)"), true);
-    w_weight_text = add_grams(panel, grid, m_piece.m_weight);
-    mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. The value today is worked out from it."));
-
-    add_label(panel, grid, _t("Diamonds (Carat)"));
-    w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
-    add_label(panel, grid, _t("Diamond Cost"));
-    w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
-    add_label(panel, grid, _t("Other Stones (Carat)"));
-    w_stone_ct = add_number(panel, grid, m_piece.m_stone_ct, 3);
-    add_label(panel, grid, _t("Other Stone Cost"));
-    w_stone_text = add_amount(panel, grid, currency_n, m_piece.m_stone_cost);
-
-    const int height = w_name_text->GetSize().GetHeight();
-    wxBitmapButton* att_btn = new wxBitmapButton(panel, wxID_ANY,
-        mmImage::bitmapBundle(mmImage::png::CLIP, mmImage::bitmapButtonSize),
-        wxDefaultPosition, wxSize(height, height)
-    );
-    mmToolTip(att_btn, _t("Organize attachments of this item, e.g., its bill or a photo"));
-    att_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAttachments(); });
-    w_notes_text = add_notes(box, m_asset_d.m_notes, att_btn);
-    // it takes what is left of the height of the other boxes
-    w_notes_text->SetMinSize(FromDIP(wxSize(220, 55)));
-}
-
-void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
-{
-    const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
-    const bool is_minted = m_piece.m_is_minted;
-    const Box box = add_box(this, row_sizer, is_minted ? _t("Bill for the Charges") : _t("Bill"));
-    wxWindow* panel = box.panel;
-    wxFlexGridSizer* grid = box.grid;
-
-    w_date_picker = add_date(panel, grid, _t("Date"));
+    w_date_label = add_label(panel, grid, _t("Purchase Date"));
+    w_date_picker = new mmDatePicker(panel, wxID_ANY);
+    grid->Add(w_date_picker->mmGetLayout(false));
     if (m_mode == MODE_EDIT) {
         mmDate date = m_asset_d.m_start_date;
         w_date_picker->setValue(date.dateTime());
@@ -2139,76 +2375,20 @@ void GoldPieceDialog::createBillBox(wxSizer* row_sizer)
         w_date_picker->Enable(!m_piece.m_is_minted);
     }
 
-    // a piece bought with a plan comes from its jeweller, see addPlanPayment()
-    add_label(panel, grid, _t("Shop"));
-    w_shop_combo = add_combo(panel, grid, m_piece.m_shop,
-        GoldNames::find_all(GoldNames::SHOPS)
-    );
-    mmToolTip(w_shop_combo, _t("Choose a shop, or type a new one. It is then in the list the next time."));
-    add_label(panel, grid, _t("Bill No."));
-    w_bill_no_text = add_text(panel, grid, m_piece.m_bill_no);
-    add_label(panel, grid, _t("Billing Name"));
-    w_billing_combo = add_combo(panel, grid, m_piece.m_billing_name,
-        GoldNames::find_all(GoldNames::PERSONS)
-    );
-    mmToolTip(w_billing_combo, _t("The person whose name is on the bill"));
-    if (!is_minted) {
-        add_label(panel, grid, _t("Rate per Gram"));
-        w_rate_text = add_amount(panel, grid, currency_n, m_piece.m_rate);
-        mmToolTip(w_rate_text, _t("The rate on the bill for 1 gram, for the purity of this piece and not for the pure metal"));
-    }
-    add_label(panel, grid, _t("Making Charges"));
-    w_making_text = add_amount(panel, grid, currency_n, m_piece.m_making);
-    add_label(panel, grid, _t("Extra Cost"));
-    w_extra_text = add_amount(panel, grid, currency_n, m_piece.m_extra);
-    mmToolTip(w_extra_text, is_minted
-        ? _t("Delivery, hallmark and other charges") : _t("Hallmark and other charges")
-    );
-    if (!is_minted) {
-        add_label(panel, grid, _t("Price Before Discount"));
-        w_price_text = add_amount(panel, grid, currency_n, m_piece.m_price);
-        mmToolTip(w_price_text,
-            _t("Use this if the bill does not show the cost of the stones. The stones are then what is left of this price after the metal, making charges and extra cost.")
-        );
-    }
-    add_label(panel, grid, _t("Discount"));
-    w_discount_text = add_amount(panel, grid, currency_n, m_piece.m_discount);
-    add_label(panel, grid, _t("GST %"));
-    w_gst_text = add_number(panel, grid, m_piece.m_gst, 2);
-    add_label(panel, grid, _t("Bill Total or Cost"));
-    w_total_text = add_amount(panel, grid, currency_n, m_piece.m_total);
-    mmToolTip(w_total_text, _t("You can enter only this amount, if you do not have the details of the bill. With the details, leave it blank to work it out, rounded up to the next whole amount."));
-
-    if (!is_minted)
-        w_gold_label = add_result(panel, grid, _t("Metal Cost"));
-    w_stones_label   = add_result(panel, grid, _t("Stone Cost"));
-    w_subtotal_label = add_result(panel, grid, _t("Subtotal"));
-    w_taxable_label  = add_result(panel, grid, _t("Taxable"));
-    w_gst_label      = add_result(panel, grid, _t("GST"));
-    w_round_label    = add_result(panel, grid, _t("Round Off"));
-}
-
-void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
-{
-    const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
-    const Box box = add_box(this, row_sizer, _t("Payment"));
-
     if (m_mode == MODE_MINT) {
-        add_label(box.panel, box.grid, _t("Digital Gold"));
-        w_gold_choice = add_digital(box.panel, box.grid, m_gold_id_a, id);
-        w_gold_choice->SetMinSize(FromDIP(wxSize(180, -1)));
-        add_label(box.panel, box.grid, _t("Digital Gold Used (Grams)"), true);
-        w_grams_text = add_grams(box.panel, box.grid, 0.0);
+        add_label(panel, grid, _t("Digital Gold"));
+        w_gold_choice = add_digital(panel, grid, m_gold_id_a, id);
+        make_narrow(w_gold_choice, 180);
+        add_label(panel, grid, _t("Digital Gold Used (Grams)"), true);
+        w_grams_text = add_grams(panel, grid, 0.0);
         mmToolTip(w_grams_text, _t("These grams leave the digital gold at their average cost"));
     }
     else if (m_piece.m_is_minted) {
-        show_result(add_result(box.panel, box.grid, _t("Cost of the Digital Gold")),
-            true, GoldPiece::linked(m_asset_d).digital
-        );
+        show_result(add_result(panel, grid, _t("Cost of the Digital Gold")), true, digitalCost());
     }
     else {
-        add_label(box.panel, box.grid, _t("How You Got It"));
-        w_how_choice = new wxChoice(box.panel, wxID_ANY);
+        add_label(panel, grid, _t("Purchase Type"));
+        w_how_choice = new wxChoice(panel, wxID_ANY);
         w_how_choice->Append(_t("Bought"));
         w_how_choice->Append(_t("Gift Received or Inherited"));
         w_how_choice->Append(_t("Bought to Give as a Gift"));
@@ -2221,12 +2401,38 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         m_how = (m_mode == MODE_GIVE || m_piece.m_to_give) ? HOW_GIVE :
             m_payment_a.empty() && (m_piece.m_is_gift || is_old_gift) ? HOW_GIFT : HOW_BOUGHT;
         w_how_choice->SetSelection(m_how);
-        box.grid->Add(w_how_choice, g_flagsExpand);
+        grid->Add(w_how_choice, g_flagsExpand);
+    }
 
+    // a piece bought with a plan comes from its jeweller, see addPlanPayment()
+    add_label(panel, grid, _t("Shop / Jeweller"));
+    w_shop_combo = add_combo(panel, grid, m_piece.m_shop,
+        GoldNames::find_all(GoldNames::SHOPS)
+    );
+    mmToolTip(w_shop_combo, _t("Choose a shop, or type a new one. It is then in the list the next time."));
+    add_label(panel, grid, _t("Bill Number"));
+    w_bill_no_text = add_text(panel, grid, m_piece.m_bill_no);
+    add_label(panel, grid, _t("Billing Name"));
+    w_billing_combo = add_combo(panel, grid, m_piece.m_billing_name,
+        GoldNames::find_all(GoldNames::PERSONS)
+    );
+    mmToolTip(w_billing_combo, _t("The person whose name is on the bill"));
+
+    // beside the fields
+    wxBoxSizer* att_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(att_sizer, wxSizerFlags().CentreVertical().Border(wxLEFT, 10));
+    att_sizer->Add(new wxStaticText(panel, wxID_STATIC, _t("Bill Attachment")), g_flagsV);
+    wxButton* att_btn = new wxButton(panel, wxID_ANY, _t("Attach Bill"));
+    att_btn->SetBitmap(mmImage::bitmapBundle(mmImage::png::CLIP, mmImage::bitmapButtonSize));
+    mmToolTip(att_btn, _t("Organize attachments of this item, e.g., its bill or a photo"));
+    att_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAttachments(); });
+    att_sizer->Add(att_btn, g_flagsV);
+
+    const wxArrayString person_a = GoldNames::find_all(GoldNames::PERSONS);
+    const wxArrayString occasion_a = GoldPiece::occasions();
+    if (w_how_choice) {
         // a gift that was received
-        wxFlexGridSizer* gift_grid = add_grid(box.frame, box.sizer, w_gift_panel);
-        const wxArrayString person_a = GoldNames::find_all(GoldNames::PERSONS);
-        const wxArrayString occasion_a = GoldPiece::occasions();
+        wxFlexGridSizer* gift_grid = add_grid(panel, content, w_gift_panel);
         add_label(w_gift_panel, gift_grid, _t("Gift From"));
         w_from_combo = add_combo(w_gift_panel, gift_grid, m_piece.m_gift_from, person_a);
         add_label(w_gift_panel, gift_grid, _t("Occasion"));
@@ -2234,7 +2440,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         add_label(w_gift_panel, gift_grid, _t("Metal Value (Approx.)"));
         w_gift_gold_text = add_amount(w_gift_panel, gift_grid, currency_n, m_piece.m_gift_gold);
         mmToolTip(w_gift_gold_text,
-            _t("If there is no bill: what the gold, silver or platinum was worth on the day you received it. Enter approximate costs of the stones on the left.")
+            _t("If there is no bill: what the gold, silver or platinum was worth on the day you received it. Enter approximate costs of the stones in their own box.")
         );
         gift_grid->AddSpacer(0);
         w_gift_rate_btn = new wxButton(w_gift_panel, wxID_ANY, _t("Use the &Metal Rate"));
@@ -2253,7 +2459,7 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
         );
 
         // bought for somebody
-        wxFlexGridSizer* give_grid = add_grid(box.frame, box.sizer, w_give_panel);
+        wxFlexGridSizer* give_grid = add_grid(panel, content, w_give_panel);
         const bool is_give = m_piece.m_to_give;
         add_label(w_give_panel, give_grid, _t("Given To"), true);
         w_given_to_combo = add_combo(w_give_panel, give_grid,
@@ -2266,71 +2472,391 @@ void GoldPieceDialog::createPaymentBox(wxSizer* row_sizer, int64 id)
     }
 
     if (m_piece.is_out() && m_piece.m_given) {
-        wxFlexGridSizer* out_grid = add_grid(box.frame, box.sizer, w_out_panel);
+        wxFlexGridSizer* out_grid = add_grid(panel, content, w_out_panel);
         add_label(w_out_panel, out_grid, _t("Given To"), true);
-        w_out_to_combo = add_combo(w_out_panel, out_grid, m_piece.m_given_to,
-            GoldNames::find_all(GoldNames::PERSONS)
-        );
+        w_out_to_combo = add_combo(w_out_panel, out_grid, m_piece.m_given_to, person_a);
         add_label(w_out_panel, out_grid, _t("Occasion"));
-        w_out_occasion = add_combo(w_out_panel, out_grid, m_piece.m_given_occasion,
-            GoldPiece::occasions()
-        );
+        w_out_occasion = add_combo(w_out_panel, out_grid, m_piece.m_given_occasion, occasion_a);
         w_out_date_picker = add_date(w_out_panel, out_grid, _t("Date Given"));
         mmDate out_date = mmDate(m_piece.m_out_date);
         w_out_date_picker->setValue(out_date.dateTime());
     }
+}
 
-    // the payments, with their buttons
-    w_pay_panel = new wxPanel(box.frame, wxID_STATIC);
-    box.sizer->Add(w_pay_panel, wxSizerFlags().Expand());
-    wxBoxSizer* pay_sizer = new wxBoxSizer(wxVERTICAL);
-    w_pay_panel->SetSizer(pay_sizer);
-    w_payment_list = new wxListCtrl(w_pay_panel, wxID_ANY, wxDefaultPosition,
-        FromDIP(wxSize(350, 120)), wxLC_REPORT | wxLC_SINGLE_SEL
+void GoldPieceDialog::createPieceBox()
+{
+    wxSizer* content = nullptr;
+    wxPanel* panel = add_section(w_body, m_left_sizer, "2.  " + wxString(_t("Jewellery Details")), content);
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    content->Add(row_sizer, wxSizerFlags().Expand());
+    wxFlexGridSizer* grid = add_fields(row_sizer, 3);
+
+    add_label(panel, grid, _t("Item Name"), true);
+    w_name_text = add_text(panel, grid, m_asset_d.m_name);
+    make_narrow(w_name_text, 150);
+
+    add_label(panel, grid, _t("Jewellery Type"));
+    w_category_combo = add_combo(panel, grid, m_piece.m_category,
+        GoldNames::find_all(GoldNames::TYPES)
     );
-    w_payment_list->InsertColumn(0, _t("Date"), wxLIST_FORMAT_LEFT, FromDIP(85));
-    w_payment_list->InsertColumn(1, _t("Paid From"), wxLIST_FORMAT_LEFT, FromDIP(155));
-    w_payment_list->InsertColumn(2, _t("Amount"), wxLIST_FORMAT_RIGHT, FromDIP(90));
-    pay_sizer->Add(w_payment_list, wxSizerFlags(g_flagsV).Expand());
-    wxBoxSizer* btn_sizer = new wxBoxSizer(wxHORIZONTAL);
-    pay_sizer->Add(btn_sizer, wxSizerFlags(g_flagsV).Center());
-    w_add_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("&Add…"));
-    mmToolTip(w_add_btn, _t("Add a payment from an account, a gold savings plan, or exchanged or returned jewellery, or add a round off"));
-    btn_sizer->Add(w_add_btn, g_flagsH);
-    w_change_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("C&hange…"));
-    mmToolTip(w_change_btn, _t("Change the selected payment"));
-    btn_sizer->Add(w_change_btn, g_flagsH);
-    w_remove_btn = new wxButton(w_pay_panel, wxID_ANY, _t("&Remove"));
-    mmToolTip(w_remove_btn, _t("Remove the selected payment, also from its account"));
-    btn_sizer->Add(w_remove_btn, g_flagsH);
+    make_narrow(w_category_combo, 150);
+    mmToolTip(w_category_combo, _t("Choose a type, or type a new one. It is then in the list the next time."));
+    add_label(panel, grid, _t("Belongs To"));
+    w_owner_combo = add_combo(panel, grid, m_piece.m_owner,
+        GoldNames::find_all(GoldNames::PERSONS)
+    );
+    make_narrow(w_owner_combo, 150);
+    add_label(panel, grid, _t("Quantity"));
+    w_qty_spin = new wxSpinCtrl(panel, wxID_ANY, "",
+        wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS, 1, 9999, m_piece.m_qty
+    );
+    mmToolTip(w_qty_spin, _t("How many items this entry has, e.g., 2 for a pair of earrings. The weights, the bill and the values are for all of them together."));
+    grid->Add(w_qty_spin, g_flagsExpand);
 
-    // the sums
-    wxPanel* panel = nullptr;
-    wxFlexGridSizer* grid = add_grid(w_pay_panel, pay_sizer, panel);
-    if (!m_piece.m_is_minted) {
-        add_label(panel, grid, _t("Old Jewellery Not in My List"));
-        w_old_gold_text = add_amount(panel, grid, currency_n, m_piece.m_old_gold);
-        mmToolTip(w_old_gold_text,
-            _t("What the shop gave for old jewellery that is not in your list. If it is in your list, mark it there as exchanged, and then use Add here to pay with it.")
+    grid = add_fields(row_sizer, 2);
+    add_label(panel, grid, _t("Metal"));
+    w_metal_choice = new wxChoice(panel, wxID_ANY);
+    for (int i = 0; i < Metal::COUNT; ++i)
+        w_metal_choice->Append(Metal::name(static_cast<Metal::ID>(i)));
+    w_metal_choice->SetSelection(m_piece.m_metal);
+    // it is made of digital gold
+    w_metal_choice->Enable(!m_piece.m_is_minted);
+    // also for the longer names of the purities
+    make_narrow(w_metal_choice, 105);
+    grid->Add(w_metal_choice, g_flagsExpand);
+    add_label(panel, grid, _t("Purity"));
+    w_purity_choice = new wxChoice(panel, wxID_ANY);
+    make_narrow(w_purity_choice, 105);
+    fillPurities(m_mode == MODE_EDIT ? m_piece.purity() :
+        m_mode == MODE_MINT ? 24.0 : Metal::usual_purity(metal())
+    );
+    grid->Add(w_purity_choice, g_flagsExpand);
+
+    add_label(panel, grid, _t("Gross Weight (g)"));
+    w_gross_text = add_grams(panel, grid, m_piece.m_gross);
+    make_narrow(w_gross_text, 105);
+    mmToolTip(w_gross_text, _t("The whole piece, with its stones"));
+    add_label(panel, grid, _t("Net Metal Weight (g)"), true);
+    w_weight_text = add_grams(panel, grid, m_piece.m_weight);
+    make_narrow(w_weight_text, 105);
+    mmToolTip(w_weight_text, _t("Only the gold, silver or platinum, without stones. The value today is worked out from it."));
+}
+
+void GoldPieceDialog::createStoneBox()
+{
+    const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
+    wxSizer* content = nullptr;
+    wxPanel* panel = add_section(w_body, m_left_sizer,
+        "3.  " + wxString(_t("Diamond and Other Stone Details")), content
+    );
+
+    add_heading(panel, content, _t("Diamond Details"));
+    wxFlexGridSizer* grid = add_fields(content, 0);
+    add_label(panel, grid, _t("Diamond Type"));
+    w_diamond_choice = new wxChoice(panel, wxID_ANY);
+    // in the order of GoldPiece::DIAMOND; the first is blank
+    for (int i = 0; i < GoldPiece::DIAMOND_SIZE; ++i)
+        w_diamond_choice->Append(GoldPiece::diamond_name(static_cast<GoldPiece::DIAMOND>(i)));
+    w_diamond_choice->SetSelection(m_piece.m_diamond_type);
+    mmToolTip(w_diamond_choice, _t("Leave it blank if there are no diamonds, or if you do not know it."));
+    grid->Add(w_diamond_choice, g_flagsExpand);
+    add_label(panel, grid, _t("Diamond Weight (Carat)"));
+    w_diamond_ct = add_number(panel, grid, m_piece.m_diamond_ct, 3);
+    add_label(panel, grid, _t("Diamond Cost"));
+    w_diamond_text = add_amount(panel, grid, currency_n, m_piece.m_diamond_cost);
+    add_label(panel, grid, _t("Est. Diamond Recovery"));
+    w_diamond_back = add_amount(panel, grid, currency_n, m_piece.m_diamond_recovery);
+    mmToolTip(w_diamond_back,
+        _t("What you think the diamonds would bring if you sold them. It is only an estimate for the last box. It does not change the value of the item in any total.")
+    );
+
+    add_heading(panel, content, _t("Other Stone Expense"));
+    grid = add_fields(content, 0);
+    add_label(panel, grid, _t("Other Stones Weight (Carat)"));
+    w_stone_ct = add_number(panel, grid, m_piece.m_stone_ct, 3);
+    add_label(panel, grid, _t("Other Stone Cost"));
+    w_stone_text = add_amount(panel, grid, currency_n, m_piece.m_stone_cost);
+}
+
+void GoldPieceDialog::createBillBox()
+{
+    const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
+    const bool is_minted = m_piece.m_is_minted;
+    wxSizer* content = nullptr;
+    wxPanel* panel = add_section(w_body, m_right_sizer, "4.  " + wxString(is_minted
+        ? _t("Bill for the Charges") : _t("Purchase Cost Calculation")
+    ), content);
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    content->Add(row_sizer, wxSizerFlags().Expand());
+
+    // what is typed
+    wxFlexGridSizer* grid = add_fields(row_sizer, 1);
+    if (!is_minted) {
+        add_label(panel, grid, _t("Rate per Gram"));
+        w_rate_text = add_amount(panel, grid, currency_n, m_piece.m_rate);
+        make_narrow(w_rate_text, 110);
+        mmToolTip(w_rate_text, _t("The rate on the bill for 1 gram, for the purity of this piece and not for the pure metal"));
+    }
+    add_label(panel, grid, _t("Making Charges"));
+    w_making_text = add_amount(panel, grid, currency_n, m_piece.m_making);
+    make_narrow(w_making_text, 110);
+    add_label(panel, grid, _t("Extra Charges"));
+    w_extra_text = add_amount(panel, grid, currency_n, m_piece.m_extra);
+    make_narrow(w_extra_text, 110);
+    mmToolTip(w_extra_text, is_minted
+        ? _t("Delivery, hallmark and other charges") : _t("Hallmark and other charges")
+    );
+    if (!is_minted) {
+        add_label(panel, grid, _t("Price Before Discount"));
+        w_price_text = add_amount(panel, grid, currency_n, m_piece.m_price);
+        make_narrow(w_price_text, 110);
+        mmToolTip(w_price_text,
+            _t("Use this if the bill does not show the cost of the stones. The stones are then what is left of this price after the metal, making charges and extra cost.")
         );
     }
-    w_total_label = add_result(panel, grid, _t("Bill Total"), true);
-    w_paid_label  = add_result(panel, grid, _t("Paid"));
-    mmToolTip(w_paid_label, _t("The payments, the round off, the old jewellery, and what is marked as paid"));
-    w_left_label  = add_result(panel, grid, _t("Left to Pay"), true);
-    mmToolTip(w_left_label, _t("It is taken off your total financial worth until you add the payment here."));
-    w_outside_check = new wxCheckBox(w_pay_panel, wxID_ANY,
-        _t("Mark as Paid")
+    add_label(panel, grid, _t("Discount"));
+    w_discount_text = add_amount(panel, grid, currency_n, m_piece.m_discount);
+    make_narrow(w_discount_text, 110);
+    add_label(panel, grid, _t("GST %"));
+    w_gst_text = add_number(panel, grid, m_piece.m_gst, 2);
+    make_narrow(w_gst_text, 110);
+    add_label(panel, grid, _t("Bill Total or Cost"));
+    w_total_text = add_amount(panel, grid, currency_n, m_piece.m_total);
+    make_narrow(w_total_text, 110);
+    mmToolTip(w_total_text, _t("You can enter only this amount, if you do not have the details of the bill. With the details, leave it blank to work it out, rounded up to the next whole amount."));
+
+    // what is worked out
+    row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
+        wxDefaultPosition, wxDefaultSize, wxLI_VERTICAL
+    ), wxSizerFlags().Expand().Border(wxALL, 5));
+    wxBoxSizer* sum_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(sum_sizer, wxSizerFlags(1).Expand());
+    grid = add_fields(sum_sizer, 0);
+    if (!is_minted)
+        w_gold_label = add_amount_row(panel, grid, _t("Metal Cost"));
+    w_diamond_label  = add_amount_row(panel, grid, _t("Diamond Cost"));
+    w_stone_label    = add_amount_row(panel, grid, _t("Other Stone Cost"));
+    if (!is_minted) {
+        w_stones_label = add_amount_row(panel, grid, _t("Stones, from the Price"));
+        mmToolTip(w_stones_label,
+            _t("Only if the price before discount is used, and no cost of the stones was entered")
+        );
+    }
+    w_making_label   = add_amount_row(panel, grid, _t("Making Charges"));
+    w_extra_label    = add_amount_row(panel, grid, _t("Extra Charges"));
+    w_subtotal_label = add_amount_row(panel, grid, _t("Subtotal"), true);
+    w_discount_label = add_amount_row(panel, grid, _t("Discount"));
+    w_taxable_label  = add_amount_row(panel, grid, _t("Taxable Amount"));
+    w_gst_label      = add_amount_row(panel, grid, _t("GST"));
+    w_round_label    = add_amount_row(panel, grid, _t("Round Off"));
+    mmToolTip(w_round_label,
+        _t("The difference to the bill total. What the shop did not ask for when you paid is another round off: add it with the payments.")
     );
+    wxPanel* sum_panel = nullptr;
+    w_final_label = add_sum_row(panel, sum_sizer, _t("Final Bill Amount"), sum_panel);
+    m_colour_a.push_back({ sum_panel, wxColour(187, 214, 255) });
+}
+
+void GoldPieceDialog::createPaymentBox()
+{
+    const CurrencyData* currency_n = CurrencyModel::instance().get_base_data_n();
+    wxSizer* content = nullptr;
+    wxPanel* box_panel = add_section(w_body, m_right_sizer,
+        "5.  " + wxString(_t("Exchange and Payment Details")), content
+    );
+    w_no_pay_label = new wxStaticText(box_panel, wxID_STATIC, _t("Nothing is paid for a gift that you received."));
+    content->Add(w_no_pay_label, g_flagsV);
+
+    w_pay_panel = new wxPanel(box_panel, wxID_STATIC);
+    content->Add(w_pay_panel, wxSizerFlags().Expand());
+    wxBoxSizer* pay_sizer = new wxBoxSizer(wxVERTICAL);
+    w_pay_panel->SetSizer(pay_sizer);
+
+    // the exchange
+    wxBoxSizer* exchange_sizer = new wxBoxSizer(wxHORIZONTAL);
+    pay_sizer->Add(exchange_sizer, wxSizerFlags().Expand());
+    add_label(w_pay_panel, exchange_sizer, _t("Exchange Involved"), true);
+    w_exchange_yes = new wxRadioButton(w_pay_panel, wxID_ANY, _t("Yes"),
+        wxDefaultPosition, wxDefaultSize, wxRB_GROUP
+    );
+    exchange_sizer->Add(w_exchange_yes, g_flagsH);
+    w_exchange_no = new wxRadioButton(w_pay_panel, wxID_ANY, _t("No"));
+    exchange_sizer->Add(w_exchange_no, g_flagsH);
+
+    wxFlexGridSizer* exchange_grid = add_grid(w_pay_panel, pay_sizer, w_exchange_panel);
+    add_label(w_exchange_panel, exchange_grid, _t("Jewellery in My List"));
+    wxButton* exchange_btn = new wxButton(w_exchange_panel, wxID_ANY, _tu("Pay with Exchanged Jewellery…"));
+    mmToolTip(exchange_btn,
+        _t("Pay with the value that a shop owes for jewellery that is marked in your list as exchanged or returned")
+    );
+    exchange_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        onAddPayment(GoldPayment::MELTED);
+    });
+    exchange_grid->Add(exchange_btn, g_flagsExpand);
+    if (!m_piece.m_is_minted) {
+        add_label(w_exchange_panel, exchange_grid, _t("Old Jewellery Not in My List"));
+        w_old_gold_text = add_amount(w_exchange_panel, exchange_grid, currency_n, m_piece.m_old_gold);
+        mmToolTip(w_old_gold_text,
+            _t("What the shop gave for old jewellery that is not in your list. If it is in your list, mark it there as exchanged, and then use the button above to pay with it.")
+        );
+    }
+    // it is not stored: it is known from the payments
+    m_is_exchange = exchangeCredit(m_piece) > 0;
+    w_exchange_yes->SetValue(m_is_exchange);
+    w_exchange_no->SetValue(!m_is_exchange);
+    w_exchange_panel->Show(m_is_exchange);
+
+    // the payments, with their buttons
+    add_heading(w_pay_panel, pay_sizer, _t("Payment History"));
+    wxBoxSizer* list_sizer = new wxBoxSizer(wxHORIZONTAL);
+    pay_sizer->Add(list_sizer, wxSizerFlags().Expand());
+    w_payment_list = new wxListCtrl(w_pay_panel, wxID_ANY, wxDefaultPosition,
+        FromDIP(wxSize(410, 95)), wxLC_REPORT | wxLC_SINGLE_SEL
+    );
+    w_payment_list->InsertColumn(0, _t("Date"), wxLIST_FORMAT_LEFT, FromDIP(80));
+    w_payment_list->InsertColumn(1, _t("Paid From"), wxLIST_FORMAT_LEFT, FromDIP(130));
+    w_payment_list->InsertColumn(2, _t("Mode"), wxLIST_FORMAT_LEFT, FromDIP(85));
+    w_payment_list->InsertColumn(3, _t("Amount"), wxLIST_FORMAT_RIGHT, FromDIP(90));
+    list_sizer->Add(w_payment_list, wxSizerFlags(1).Expand().Border(wxALL, 5));
+    wxBoxSizer* btn_sizer = new wxBoxSizer(wxVERTICAL);
+    list_sizer->Add(btn_sizer, wxSizerFlags().Border(wxTOP | wxBOTTOM | wxRIGHT, 5));
+    const wxSizerFlags btn_flags = wxSizerFlags().Expand().Border(wxBOTTOM, 3);
+    w_add_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("&Add…"));
+    mmToolTip(w_add_btn, _t("Add a payment from an account, a gold savings plan, or exchanged or returned jewellery, or add a round off"));
+    btn_sizer->Add(w_add_btn, btn_flags);
+    w_change_btn = new wxButton(w_pay_panel, wxID_ANY, _tu("&Edit…"));
+    mmToolTip(w_change_btn, _t("Change the selected payment"));
+    btn_sizer->Add(w_change_btn, btn_flags);
+    w_remove_btn = new wxButton(w_pay_panel, wxID_ANY, _t("&Remove"));
+    mmToolTip(w_remove_btn, _t("Remove the selected payment, also from its account"));
+    btn_sizer->Add(w_remove_btn, btn_flags);
+
+    // the sums
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    pay_sizer->Add(row_sizer, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, 5));
+    wxBoxSizer* sum_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(sum_sizer, wxSizerFlags(1).Expand());
+    wxFlexGridSizer* grid = add_fields(sum_sizer, 0);
+    w_total_label  = add_amount_row(w_pay_panel, grid, _t("Final Bill Amount"));
+    w_credit_label = add_amount_row(w_pay_panel, grid, _t("Exchange Credit"));
+    mmToolTip(w_credit_label, _t("The old jewellery, and the payments with exchanged or returned jewellery"));
+    w_net_label    = add_amount_row(w_pay_panel, grid, _t("Net Amount Payable"), true);
+    w_paid_label   = add_amount_row(w_pay_panel, grid, _t("Total Paid"));
+    mmToolTip(w_paid_label, _t("The payments from accounts and plans, the round off, and what is marked as paid"));
+    wxPanel* left_panel = nullptr;
+    w_left_label = add_sum_row(w_pay_panel, sum_sizer, _t("Balance Due"), left_panel);
+    mmToolTip(w_left_label, _t("It is taken off your total financial worth until you add the payment here."));
+    m_colour_a.push_back({ left_panel, wxColour(187, 214, 255) });
+
+    // beside them
+    wxBoxSizer* status_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(status_sizer, wxSizerFlags().CentreVertical().Border(wxLEFT, 10));
+    add_heading(w_pay_panel, status_sizer, _t("Payment Status"));
+    w_status_panel = new wxPanel(w_pay_panel, wxID_STATIC);
+    status_sizer->Add(w_status_panel, wxSizerFlags().Expand().Border(wxALL, 5));
+    wxBoxSizer* badge_sizer = new wxBoxSizer(wxVERTICAL);
+    w_status_panel->SetSizer(badge_sizer);
+    w_status_label = new wxStaticText(w_status_panel, wxID_STATIC, "-",
+        wxDefaultPosition, FromDIP(wxSize(120, -1)),
+        wxALIGN_CENTRE_HORIZONTAL | wxST_NO_AUTORESIZE
+    );
+    badge_sizer->Add(w_status_label, wxSizerFlags().Expand().Border(wxALL, 5));
+    w_outside_check = new wxCheckBox(w_pay_panel, wxID_ANY, _t("Mark as Paid"));
     w_outside_check->SetValue(m_piece.m_is_paid_outside);
     mmToolTip(w_outside_check,
         _t("Tick it if you paid this before you kept records here. No account changes.")
     );
-    pay_sizer->Add(w_outside_check, g_flagsV);
+    status_sizer->Add(w_outside_check, g_flagsV);
+}
 
-    wxPanel* value_panel = nullptr;
-    wxFlexGridSizer* value_grid = add_grid(box.frame, box.sizer, value_panel);
-    w_value_label = add_result(value_panel, value_grid, _t("Value Today"), true);
+void GoldPieceDialog::createValueBox()
+{
+    wxSizer* content = nullptr;
+    wxPanel* panel = add_section(w_body, m_right_sizer,
+        "6.  " + wxString(_t("Current Financial Value")), content
+    );
+    wxBoxSizer* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+    content->Add(row_sizer, wxSizerFlags().Expand());
+
+    wxFlexGridSizer* grid = add_fields(row_sizer, 1);
+    w_rate_label = add_amount_row(panel, grid, _t("Current Rate per Gram"));
+    mmToolTip(w_rate_label,
+        _t("Today's rate for the purity of this item. It comes from the rates of the pure metals; change them with the button on the Jewellery page.")
+    );
+    w_metal_label = add_amount_row(panel, grid, _t("Current Metal Value"));
+    w_back_label  = add_amount_row(panel, grid, _t("Est. Diamond Recovery"));
+    mmToolTip(w_back_label, _t("It is entered with the details of the diamonds."));
+    add_label(panel, grid, _t("Other Stone Recovery"));
+    w_stone_back = add_amount(panel, grid,
+        CurrencyModel::instance().get_base_data_n(), m_piece.m_stone_recovery
+    );
+    make_narrow(w_stone_back, 110);
+    mmToolTip(w_stone_back,
+        _t("What you think the other stones would bring. It is only an estimate, and it does not change the value of the item in any total.")
+    );
+    w_value_label = add_amount_row(panel, grid, _t("Value Today"));
+    mmToolTip(w_value_label,
+        _t("What the lists and the totals use: the metal, and the part of the cost of the stones that is set with the metal rates. The estimates here do not change it.")
+    );
+
+    row_sizer->Add(new wxStaticLine(panel, wxID_ANY,
+        wxDefaultPosition, wxDefaultSize, wxLI_VERTICAL
+    ), wxSizerFlags().Expand().Border(wxALL, 5));
+    wxBoxSizer* sum_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->Add(sum_sizer, wxSizerFlags(1).Expand());
+    wxPanel* sum_panel = nullptr;
+    w_recovery_label = add_sum_row(panel, sum_sizer, _t("Total Est. Recovery"), sum_panel);
+    m_colour_a.push_back({ sum_panel, wxColour(217, 247, 208) });
+    w_own_cost_label = add_sum_row(panel, sum_sizer, _t("Net Est. Ownership Cost"), sum_panel);
+    m_colour_a.push_back({ sum_panel, wxColour(227, 216, 252) });
+    w_own_hint_label = new wxStaticText(panel, wxID_STATIC, "",
+        wxDefaultPosition, wxSize(FromDIP(100), 2 * GetCharHeight()), wxST_NO_AUTORESIZE
+    );
+    sum_sizer->Add(w_own_hint_label, wxSizerFlags().Expand().Border(wxALL, 5));
+}
+
+void GoldPieceDialog::createNotes(wxSizer* sizer)
+{
+    w_notes_btn = new wxButton(w_body, wxID_ANY, "",
+        wxDefaultPosition, wxDefaultSize, wxBU_LEFT
+    );
+    sizer->Add(w_notes_btn, wxSizerFlags().Expand().Border(wxALL, 5));
+    w_notes_panel = new wxPanel(w_body, wxID_STATIC);
+    sizer->Add(w_notes_panel, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 5));
+    wxBoxSizer* notes_sizer = new wxBoxSizer(wxHORIZONTAL);
+    w_notes_panel->SetSizer(notes_sizer);
+    w_notes_text = new wxTextCtrl(w_notes_panel, wxID_ANY, m_asset_d.m_notes,
+        wxDefaultPosition, FromDIP(wxSize(220, 70)), wxTE_MULTILINE
+    );
+    notes_sizer->Add(w_notes_text, wxSizerFlags(1).Expand().Border(wxALL, 5));
+    wxButton* att_btn = new wxButton(w_notes_panel, wxID_ANY, _tu("Attachments…"));
+    att_btn->SetBitmap(mmImage::bitmapBundle(mmImage::png::CLIP, mmImage::bitmapButtonSize));
+    mmToolTip(att_btn, _t("Organize attachments of this item, e.g., its bill or a photo"));
+    att_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAttachments(); });
+    notes_sizer->Add(att_btn, wxSizerFlags().Border(wxALL, 5));
+
+    // notes that exist are not hidden
+    toggleNotes(!m_asset_d.m_notes.empty());
+    w_notes_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        const bool is_shown = !w_notes_panel->IsShown();
+        toggleNotes(is_shown);
+        layout_body(w_body);
+        if (!is_shown)
+            return;
+        // it is the last; the position is limited to what there is
+        int x = 0, y = 0;
+        w_body->GetViewStart(&x, &y);
+        w_body->Scroll(x, w_body->GetVirtualSize().y / std::max(FromDIP(10), 1));
+        w_notes_text->SetFocus();
+    });
+}
+
+void GoldPieceDialog::toggleNotes(bool is_shown)
+{
+    w_notes_panel->Show(is_shown);
+    w_notes_btn->SetLabel(wxString(is_shown ? L"\u25BC" : L"\u25B6") + "  " +
+        _t("Notes && Attachments")
+    );
 }
 
 // The piece as it is typed now. The fields that do not exist are blank.
@@ -2357,6 +2883,11 @@ GoldPiece GoldPieceDialog::typedPiece() const
     piece.m_diamond_cost = live(w_diamond_text);
     piece.m_stone_ct     = live(w_stone_ct);
     piece.m_stone_cost   = live(w_stone_text);
+    piece.m_diamond_type = static_cast<GoldPiece::DIAMOND>(
+        std::max(w_diamond_choice->GetSelection(), 0)
+    );
+    piece.m_diamond_recovery = live(w_diamond_back);
+    piece.m_stone_recovery   = live(w_stone_back);
     piece.m_making       = live(w_making_text);
     piece.m_extra        = live(w_extra_text);
     piece.m_discount     = std::abs(live(w_discount_text));
@@ -2435,12 +2966,19 @@ void GoldPieceDialog::updateBill()
         )) / 100.0;
     }
 
+    const double typed_stones = piece.m_diamond_cost + piece.m_stone_cost;
     show_result(w_gold_label,     b.has_parts && b.gold > 0, b.gold);
-    show_result(w_stones_label,   b.stones > 0, b.stones);
+    show_result(w_diamond_label,  piece.m_diamond_cost > 0, piece.m_diamond_cost);
+    show_result(w_stone_label,    piece.m_stone_cost > 0, piece.m_stone_cost);
+    show_result(w_stones_label,   typed_stones <= 0 && b.stones > 0, b.stones);
+    show_result(w_making_label,   piece.m_making > 0, piece.m_making);
+    show_result(w_extra_label,    piece.m_extra > 0, piece.m_extra);
     show_result(w_subtotal_label, b.has_parts, b.subtotal);
+    show_result(w_discount_label, b.discount > 0, b.discount);
     show_result(w_taxable_label,  b.has_parts, b.taxable);
     show_result(w_gst_label,      b.has_parts, b.gst);
     show_result(w_round_label,    b.has_parts && b.is_known, b.round_off);
+    show_result(w_final_label,    b.is_known, b.total);
     show_result(w_total_label,    b.is_known, b.total);
 
     double paid = piece.m_old_gold;
@@ -2450,8 +2988,19 @@ void GoldPieceDialog::updateBill()
     // the rest was not paid from an account
     if (has_left && piece.m_is_paid_outside)
         paid = std::max(paid, b.total);
-    show_result(w_paid_label, !piece.m_is_gift, paid);
+    // the exchange is a part of what was paid, but it has a row of its own
+    const double credit = exchangeCredit(piece);
+    if (credit > 0 && !m_is_exchange) {
+        m_is_exchange = true;
+        w_exchange_yes->SetValue(true);
+        w_exchange_panel->Show();
+        layout_body(w_body);
+    }
+    show_result(w_credit_label, !piece.m_is_gift, credit);
+    show_result(w_net_label, has_left, b.total - credit);
+    show_result(w_paid_label, !piece.m_is_gift, paid - credit);
     show_result(w_left_label, has_left, b.total - paid);
+    updateStatus(has_left, paid, b.total - paid);
 
     if (w_gift_panel) {
         // with a bill, the approximate values are not needed
@@ -2466,8 +3015,88 @@ void GoldPieceDialog::updateBill()
         w_old_gold_text->Enable(!piece.m_is_gift);
 
     showPayments();
+    updateValue(piece, b);
+}
 
+void GoldPieceDialog::updateStatus(bool is_known, double paid, double left)
+{
+    wxString text = "-";
+    wxColour colour(220, 220, 220);
+    if (is_known && left <= -1.0 + s_cent) {
+        text = _t("Paid Too Much");
+        colour = wxColour(255, 205, 200);
+    }
+    // less than 1 is only a different rounding, as in GoldPiece::unpaid()
+    else if (is_known && left < 1.0 - s_cent) {
+        text = _t("Paid");
+        colour = wxColour(200, 240, 200);
+    }
+    else if (is_known && paid >= s_cent) {
+        text = _t("Partially Paid");
+        colour = wxColour(255, 226, 160);
+    }
+    else if (is_known) {
+        text = _t("Not Paid");
+        colour = wxColour(255, 205, 200);
+    }
+    if (w_status_label->GetLabelText() != text)
+        w_status_label->SetLabelText(text);
+    if (w_status_panel->GetBackgroundColour() != colour)
+        colour_panel(w_status_panel, colour);
+}
+
+double GoldPieceDialog::digitalCost() const
+{
+    if (m_mode != MODE_MINT)
+        return m_piece.m_is_minted ? GoldPiece::linked(m_asset_d).digital : 0.0;
+    // the same as in saveMint()
+    DigitalGold gold;
+    gold.m_account_id = chosen_id(w_gold_choice, m_gold_id_a);
+    if (!gold.account_n())
+        return 0.0;
+    const DigitalGold::Held now = gold.held();
+    return (now.grams > 0)
+        ? std::round(now.cost * std::min(live(w_grams_text) / now.grams, 1.0) * 100.0) / 100.0
+        : 0.0;
+}
+
+void GoldPieceDialog::updateValue(const GoldPiece& piece, const GoldPiece::Bill& b)
+{
     const double rate = piece.rate_on(mmDate::today());
+    GoldPiece gram = piece;
+    gram.m_weight = 1.0;
+    const double gram_rate = gram.metal_value(rate);
+    const double metal_value = piece.metal_value(rate);
+    const bool has_metal = piece.pure_grams() > 0;
+    show_result(w_rate_label, gram_rate > 0, gram_rate);
+    show_result(w_metal_label, has_metal && rate > 0, metal_value);
+    show_result(w_back_label, piece.m_diamond_recovery > 0, piece.m_diamond_recovery);
+
+    // what it did cost, as in GoldPiece::cost()
+    double cost = digitalCost();
+    if (piece.m_is_gift)
+        cost = piece.received_value(b);
+    else if (b.is_known)
+        cost += b.total - piece.m_round_off;
+    else {
+        cost += piece.m_old_gold;
+        for (const GoldPayment& payment : m_payment_a) {
+            if (payment.kind != GoldPayment::ROUND_OFF)
+                cost += payment.amount;
+        }
+    }
+    const double recovery = metal_value + piece.m_diamond_recovery + piece.m_stone_recovery;
+    // without a rate of its metal, nothing can be said
+    const bool is_known = (!has_metal || rate > 0) && recovery > 0;
+    const bool has_cost = is_known && cost > 0;
+    show_result(w_recovery_label, is_known, recovery);
+    show_result(w_own_cost_label, has_cost, cost - recovery);
+    const wxString hint = (has_cost && cost < recovery)
+        ? _t("Below zero: it may bring more than it did cost.")
+        : _t("Purchase cost - est. recovery. These are only estimates.");
+    if (w_own_hint_label->GetLabelText() != hint)
+        w_own_hint_label->SetLabelText(hint);
+
     if (piece.pure_grams() > 0 && rate <= 0)
         set_result(w_value_label, _t("No rate yet"));
     else
@@ -2565,11 +3194,12 @@ void GoldPieceDialog::showPayments()
         const wxString text_a[] = {
             mmGetDateForDisplay(payment.date.isoDate()),
             payment.source_name(),
+            payment.mode_name(),
             CurrencyModel::instance().toCurrency(payment.amount)
         };
         if (row >= w_payment_list->GetItemCount())
             w_payment_list->InsertItem(row, text_a[0]);
-        for (int col = 0; col < 3; ++col) {
+        for (int col = 0; col < 4; ++col) {
             // this is called while the user is typing
             if (w_payment_list->GetItemText(row, col) != text_a[col])
                 w_payment_list->SetItem(row, col, text_a[col]);
@@ -2588,13 +3218,41 @@ void GoldPieceDialog::updateButtons()
     w_remove_btn->Enable(is_bought && has_payment);
 }
 
-void GoldPieceDialog::onAddPayment()
+double GoldPieceDialog::exchangeCredit(const GoldPiece& piece) const
+{
+    if (piece.m_is_gift)
+        return 0.0;
+    double credit = piece.m_old_gold;
+    for (const GoldPayment& payment : m_payment_a) {
+        if (payment.kind == GoldPayment::MELTED)
+            credit += payment.amount;
+    }
+    return credit;
+}
+
+// A credit is not removed without a word.
+void GoldPieceDialog::onExchange(bool is_exchange)
+{
+    if (!is_exchange && exchangeCredit(typedPiece()) > 0) {
+        w_exchange_yes->SetValue(true);
+        return warn(this, _t("Exchanged jewellery pays a part of this bill. First clear the amount of the old jewellery, and remove the payments with exchanged jewellery."));
+    }
+    m_is_exchange = is_exchange;
+    w_exchange_panel->Show(is_exchange);
+    layout_body(w_body);
+}
+
+// kind: what is chosen first in the window of the payment
+void GoldPieceDialog::onAddPayment(GoldPayment::KIND kind)
 {
     const GoldPiece piece = typedPiece();
     const GoldPiece::Bill b = piece.bill();
     GoldPayment payment;
+    payment.kind = kind;
     payment.date = mmDate(w_date_picker->GetValue());
     const auto source_aa = sources(-1);
+    if (kind == GoldPayment::MELTED && source_aa[kind].empty())
+        return warn(this, _t("No jewellery in your list has a balance with a shop. First mark the old item there as exchanged or returned."));
     if (std::all_of(source_aa.begin(), source_aa.end(), [](const GoldSourceA& source_a) {
         return source_a.empty();
     }))
