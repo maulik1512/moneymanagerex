@@ -93,7 +93,7 @@ const wxString htmlWidgetStocks::getHTMLText()
     if (account_a.empty())
         return output;
 
-    output = R"(<div class="shadow">)";
+    output = R"(<div class="card">)";
     output += "<table class ='sortable table'><col style='width: 50%'><col style='width: 12.5%'><col style='width: 12.5%'><col style='width: 12.5%'><col style='width: 12.5%'><thead><tr class='active'><th>\n";
     output += _t("Stocks") + "</th><th class = 'text-right'>" + _t("Gain/Loss") + "</th>\n";
     output += "<th class='text-right'>" + _t("Market Value") + "</th>\n";
@@ -136,7 +136,7 @@ const wxString htmlWidgetStocks::getHTMLText()
                 account_d.m_website
             )
         );
-        body += wxString::Format("<td class='money' sorttable_customkey='%f'>%s</td>\n",
+        body += wxString::Format("<td class='money gain' sorttable_customkey='%f'>%s</td>\n",
             inv_bal.first - inv_bal.second,
             AccountModel::instance().value_number_currency(
                 account_d, inv_bal.first - inv_bal.second
@@ -157,7 +157,9 @@ const wxString htmlWidgetStocks::getHTMLText()
         body += "</tr>";
     }
 
-    if (!body.empty()) {
+    if (body.empty())
+        return "";
+    else {
         output += body;
         output += "</tbody><tfoot><tr class = 'total'><td>" + _t("Total:") + "</td>";
         output += wxString::Format("<td class='money'>%s</td>",
@@ -198,7 +200,7 @@ const wxString htmlWidgetTop7Categories::getHTMLText()
 
     if (!topCategoryStats.empty())
     {
-        output = R"(<div class="shadow">)";
+        output = R"(<div class="card">)";
         for (const auto& i : topCategoryStats)
         {
             data += "<tr>";
@@ -370,7 +372,7 @@ const wxString htmlWidgetBillsAndDeposits::getHTMLText()
     if (!sched_info_a.empty()) {
         static const wxString idStr = "BILLS_AND_DEPOSITS";
 
-        output = R"(<div class="shadow">)";
+        output = R"(<div class="card">)";
         output += "<table class='table'>\n<thead>\n<tr class='active'><th>";
         output += wxString::Format("<a href=\"billsdeposits:\" oncontextmenu=\"return false;\" target=\"_blank\">%s</a></th>\n<th></th>\n",
             m_title
@@ -571,25 +573,32 @@ htmlWidgetStatistics::~htmlWidgetStatistics()
 {
 }
 
-const wxString htmlWidgetGrandTotals::getHTMLText(double tBalance, double tReconciled, double tAssets, double tStocks)
+const wxString htmlWidgetGrandTotals::getHTMLText(
+    double net_worth, double reconciled,
+    const std::vector<std::pair<wxString, double>>& part_a
+)
 {
-    wxString output = "<th>" + _t("Total Net Worth") + "</th>";
-
-    output += wxString::Format("<th>%s: <span class='money'>%s</span></th>"
-                                        , ( PrefModel::instance().getShowReconciledInHomePage() ? _t("Reconciled") : _t("Accounts"))
-                                        , CurrencyModel::instance().toCurrency(tReconciled));
-    if (mmNavigatorList::instance().isAssetAccountActive()) {
-        output +=  wxString::Format("<th>%s: <span class='money'>%s</span></th>"
-                                            , _t("Assets")
-                                            , CurrencyModel::instance().toCurrency(tAssets));
+    auto figure = [](const wxString& name, double value, const wxString& css, const wxString& note) {
+        wxString text = name;
+        text.Replace("&", "&amp;");
+        return wxString::Format("<div class='figure%s'><div class='name'>%s</div><div class='value money'>%s</div>%s</div>\n",
+            css, text, CurrencyModel::instance().toCurrency(value), note
+        );
+    };
+    wxString output = figure(_t("Total Net Worth"), net_worth, " main", "");
+    bool is_first = true;
+    for (const auto& [name, value] : part_a) {
+        // the accounts are always there; the others only if there is something
+        if (!is_first && std::abs(value) < 0.005)
+            continue;
+        output += figure(name, value, "", !is_first || !PrefModel::instance().getShowReconciledInHomePage()
+            ? wxString("")
+            : wxString::Format("<div class='note'>%s: %s</div>",
+                _t("Reconciled"), CurrencyModel::instance().toCurrency(reconciled)
+            )
+        );
+        is_first = false;
     }
-    output +=  wxString::Format("<th>%s: <span class='money'>%s</span></th>"
-                                        , _t("Stock")
-                                        , CurrencyModel::instance().toCurrency(tStocks));
-    output += wxString::Format("<th>%s: <span class='money'>%s</span></th>"
-                                        , _t("Balance")
-                                        , CurrencyModel::instance().toCurrency(tBalance));
-
     return output;
 }
 
@@ -608,7 +617,7 @@ const wxString htmlWidgetAssets::getHTMLText()
 
     static const int MAX_ASSETS = 10;
     wxString output;
-    output << R"(<div class="shadow">)"
+    output << R"(<div class="card">)"
            << R"(<table class='sortable table'><col style='width: 50%'><col style='width: 12.5%'><col style='width: 12.5%'><col style='width: 12.5%'><col style='width: 12.5%'>)"
            << "<thead><tr class='active'>\n"
            << "<th>" << _t("Assets") << "</th>"
@@ -666,6 +675,8 @@ const wxString htmlWidgetAssets::getHTMLText()
         }
     }
 
+    if (rows == 0)
+        return wxEmptyString;
     if (rows > MAX_ASSETS) {
         wxString otherAssets = _t("Other Assets");
         output << renderRow(
@@ -745,7 +756,7 @@ const wxString htmlWidgetAccounts::displayAccounts(
     bool showReconciled = PrefModel::instance().getShowReconciledInHomePage();
 
     wxString idStr = ninfo->choice;
-    wxString output = "<table class = 'sortable table'>\n";
+    wxString output = "<div class=\"card\"><table class = 'sortable table'>\n";
     if (showReconciled) {
         output += R"(<col style="width:50%"><col style="width:25%"><col style="width:25%">)";
     }
@@ -785,6 +796,13 @@ const wxString htmlWidgetAccounts::displayAccounts(
         tabBalance += bal * currency_rate;
         tabReconciled += reconciledBal * currency_rate;
 
+        // A loan that is paid and an empty cash account are not shown. There is
+        // nothing to add to the totals.
+        if ((type == mmNavigatorItem::TYPE_ID_LOAN || type == mmNavigatorItem::TYPE_ID_CASH) &&
+            std::abs(bal) < 0.005
+        )
+            continue;
+
         // show the actual amount in that account
         if ((vAccts == VIEW_ACCOUNTS_OPEN_STR && account_d.is_open()) ||
             (vAccts == VIEW_ACCOUNTS_FAVORITES_STR && account_d.is_favorite()) ||
@@ -813,7 +831,7 @@ const wxString htmlWidgetAccounts::displayAccounts(
     if (showReconciled) {
         output += "<td class='money'>" + CurrencyModel::instance().toCurrency(tabReconciled) + "</td>\n";
     }
-    output += "<td class='money' colspan='2'>" + CurrencyModel::instance().toCurrency(tabBalance) + "</td></tr></tfoot></table>\n";
+    output += "<td class='money' colspan='2'>" + CurrencyModel::instance().toCurrency(tabBalance) + "</td></tr></tfoot></table></div>\n";
     if (body.empty()) output.clear();
 
     tBalance += tabBalance;
@@ -847,12 +865,7 @@ static wxString gold_toggle_cell(const wxString& id)
     );
 }
 
-// Gold savings plans, and below them digital gold and jewellery
-const wxString htmlWidgetGold::getHTMLText(htmlWidgetAccounts& accounts)
-{
-    return getPlansText(accounts) + getHeldText();
-}
-
+// Only the plans that have money now. A plan that was used is not shown.
 const wxString htmlWidgetGold::getPlansText(htmlWidgetAccounts& accounts)
 {
     wxString body;
@@ -867,6 +880,8 @@ const wxString htmlWidgetGold::getPlansText(htmlWidgetAccounts& accounts)
         const double balance = (account_d.m_open_balance + stats.second) * rate;
         m_plans            += balance;
         m_plans_reconciled += (account_d.m_open_balance + stats.first) * rate;
+        if (std::abs(balance) < 0.005)
+            continue;
         body += "<tr>" + gold_name_cell("acct:" + account_d.m_id.ToString(), account_d.m_name);
         body += "<td class='text-right' nowrap>" +
             wxString::Format(_t("%d of %d instalments"), plan.state().paid, plan.m_months) +
@@ -879,7 +894,7 @@ const wxString htmlWidgetGold::getPlansText(htmlWidgetAccounts& accounts)
         return "";
 
     const wxString id = "GOLD_ACCOUNTS";
-    wxString output = R"(<div class="shadow">)";
+    wxString output = R"(<div class="card">)";
     output += "<table class = 'sortable table'>\n";
     output += R"(<col style="width:50%"><col style="width:25%"><col style="width:25%">)";
     output += "<thead><tr><th nowrap>\n" + GoldPanel::page_name(GoldPanel::PAGE_PLANS);
@@ -901,9 +916,9 @@ const wxString htmlWidgetGold::getHeldText()
     const bool only_today = PrefModel::instance().getIgnoreFutureTransactionsHomePage();
     double total_gain = 0.0, total_market = 0.0, total_balance = 0.0;
     wxString body;
-    auto money_cell = [](double value, bool is_last = false) {
-        return wxString::Format("<td %sclass='money' sorttable_customkey='%f'>%s</td>\n",
-            is_last ? "colspan='2' " : "", value, CurrencyModel::instance().toCurrency(value)
+    auto money_cell = [](double value, bool is_last = false, bool is_gain = false) {
+        return wxString::Format("<td %sclass='money%s' sorttable_customkey='%f'>%s</td>\n",
+            is_last ? "colspan='2' " : "", is_gain ? " gain" : "", value, CurrencyModel::instance().toCurrency(value)
         );
     };
     // is_owned: there is a gain and a market value
@@ -922,7 +937,7 @@ const wxString htmlWidgetGold::getHeldText()
             quantity_order, quantity
         );
         const wxString blank = "<td sorttable_customkey='0'></td>\n";
-        body += is_owned ? money_cell(gain) : blank;
+        body += is_owned ? money_cell(gain, false, true) : blank;
         body += is_owned ? money_cell(market) : blank;
         body += money_cell(balance) + money_cell(market + balance, true) + "</tr>\n";
     };
@@ -939,6 +954,9 @@ const wxString htmlWidgetGold::getHeldText()
             : AccountModel::instance().get_data_balance(account_d);
         const DigitalGold::Held held = gold.held();
         m_digital += (held.value + cash) * rate;
+        // all of it was sold or used
+        if (held.grams < 0.00005 && std::abs(held.value + cash) < 0.005)
+            continue;
         add_row("stock:" + account_d.m_id.ToString(), account_d.m_name,
             held.grams < 0.00005
                 ? wxString("")
@@ -986,7 +1004,7 @@ const wxString htmlWidgetGold::getHeldText()
     title.Replace("&", "&amp;");
     wxString balance_tip = _t("Cash in the digital gold account. For jewellery: what shops owe you, less what is left to pay.");
     balance_tip.Replace("'", "&#39;");
-    wxString output = R"(<div class="shadow">)";
+    wxString output = R"(<div class="card">)";
     output += "<table class = 'sortable table'>\n";
     output += "<thead><tr class='active'><th>" + title + "</th>\n";
     output += "<th class='text-right'>" + _t("Quantity") + "</th>\n";
@@ -1012,7 +1030,7 @@ const wxString htmlWidgetCurrency::getHtmlText()
 {
 
     const char* currencyRatesTemplate = R"(
-<div class = "shadow">
+<div class="card">
 <table class="table">
 <thead>
 <tr class='active'><th><TMPL_VAR FRAME_NAME></th>

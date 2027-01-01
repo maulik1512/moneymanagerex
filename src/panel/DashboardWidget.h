@@ -94,8 +94,9 @@ public:
     ~htmlWidgetGrandTotals();
 
     const wxString getHTMLText(
-        double tBalance, double tReconciled,
-        double tAssets, double tStocks
+        double net_worth, double reconciled,
+        // the names and the values of the parts; the first one is always shown
+        const std::vector<std::pair<wxString, double>>& part_a
     );
 };
 
@@ -134,12 +135,11 @@ private:
     double m_digital = 0.0;
     double m_jewellery = 0.0;
 
-    auto getPlansText(htmlWidgetAccounts& accounts) -> const wxString;
-    auto getHeldText() -> const wxString;
-
 public:
-    // two tables: the plans; and digital gold with jewellery
-    const wxString getHTMLText(htmlWidgetAccounts& accounts);
+    // the plans that have money; it also works out their totals
+    auto getPlansText(htmlWidgetAccounts& accounts) -> const wxString;
+    // digital gold and jewellery
+    auto getHeldText() -> const wxString;
     double get_plans() const { return m_plans; }
     double get_plans_reconciled() const { return m_plans_reconciled; }
     double get_digital() const { return m_digital; }

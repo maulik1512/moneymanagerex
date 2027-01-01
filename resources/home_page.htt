@@ -1,236 +1,219 @@
 <!DOCTYPE html>
-<html>
+<html class="<TMPL_VAR THEME>">
 <head>
     <meta charset="UTF-8" />
-    <meta http - equiv="Content-Type" content="text/html" />
     <title>Home Page</title>
-    <script>
-        window.Promise || document.write('<script src="memory:polyfill.min.js"><\/script>');
-        window.Promise || document.write('<script src="memory:classlist.min.js"><\/script>');
-        window.Promise || document.write('<script src="memory:resize-observer.js"><\/script>');
-        window.Promise || document.write('<script src="memory:findindex.min.js"><\/script>');
-        window.Promise || document.write('<script src="memory:umd.min.js"><\/script>');
-    </script>
-    <script src="memory:apexcharts.min.js"></script>
     <script src="memory:sorttable.js"></script>
-    <link href="memory:master.css" rel="stylesheet" />
+    <!-- The page has its own colours, light or dark. It does not use master.css,
+         because a theme may have a picture behind the text. -->
     <style>
+        html {
+            --page: #edf0f4; --card: #ffffff; --head: #f5f7fa; --line: #dfe4ea;
+            --text: #1d2733; --muted: #56616e; --link: #1a5aa0;
+            --plus: #1b7a39; --minus: #c02626; --late: #fdeaea;
+            font-size: 13px;
+        }
+        html.dark {
+            --page: #1c1f24; --card: #282c33; --head: #31363e; --line: #434a54;
+            --text: #eceef1; --muted: #b0b8c2; --link: #93bff8;
+            --plus: #84d69d; --minus: #ff9288; --late: #4c2d2f;
+            color-scheme: dark;
+        }
+        * { box-sizing: border-box; }
         body {
+            margin: 0;
+            padding: 0 12px 12px 12px;
+            background: var(--page);
+            color: var(--text);
+            font-family: "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
             font-size: <TMPL_VAR HTMLSCALE>%;
+            line-height: 1.4;
+        }
+        a { color: var(--link); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+
+        /* the key figures stay on top */
+        #figures {
+            position: sticky; top: 0; z-index: 10;
+            display: flex; flex-wrap: wrap; gap: 10px;
+            margin: 0 -12px; padding: 12px;
+            background: var(--page);
+        }
+        .figure {
+            flex: 1 1 auto;
+            padding: 8px 14px;
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+        }
+        .figure .name { color: var(--muted); }
+        .figure .value { font-size: 1.3em; font-weight: 600; white-space: nowrap; }
+        .figure .note { color: var(--muted); font-size: 0.9em; white-space: nowrap; }
+        .figure.main { border-left: 5px solid var(--link); }
+        .figure.main .value { font-size: 1.75em; line-height: 1.2; }
+
+        #columns { display: flex; gap: 12px; align-items: flex-start; }
+        #columns > div { min-width: 0; }
+        #left  { flex: 3; }
+        #right { flex: 2; }
+        @media (max-width: 980px) {
+            #columns { display: block; }
+        }
+
+        .card {
+            margin-bottom: 12px;
+            overflow-x: auto;
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+        }
+        table { width: 100%; border-collapse: collapse; font-size: 1em; }
+        th, td { padding: 5px 10px; text-align: left; vertical-align: top; }
+        th { color: var(--muted); font-weight: 600; background: var(--head); vertical-align: bottom; }
+        td { border-top: 1px solid var(--line); }
+        /* the first heading of a card is its title */
+        .card > table:first-child > thead > tr:first-child > th:first-child,
+        .card > table:first-child > tbody > tr:first-child > th:first-child {
+            color: var(--text); font-size: 1.1em;
+        }
+        .card > table:first-child > thead > tr:first-child > th:first-child a { color: var(--text); }
+        tbody tr:hover > td { background: var(--head); }
+        td table th { background: none; }
+        .text-right, th.money, td.money { text-align: right; }
+        .text-center { text-align: center; }
+        th.sorttable_nosort { width: 1%; }
+        .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .plus { color: var(--plus); }
+        .minus { color: var(--minus); }
+        .total td { font-weight: 600; background: var(--head); border-top: 2px solid var(--line); }
+        .danger td { background: var(--late); }
+        .toggle { display: inline-block; width: 1.4em; text-align: center; cursor: pointer; }
+        .toggle:hover { text-decoration: none; }
+
+        #flow td { vertical-align: middle; }
+        #flow .bar-cell { width: 45%; }
+        .bar { height: 12px; min-width: 2px; border-radius: 3px; }
+        #ive_income_bar { background: var(--plus); }
+        #ive_expenses_bar { background: var(--minus); }
+        @media print {
+            #figures { position: static; }
+            .card { break-inside: avoid; }
         }
     </style>
 </head>
 <body>
-    <table width="100%">
-        <tr valign="top">
-        <td colspan=2>
-            <!--Grand total-->
-            <table class='table' style="position: fixed; top: 0; z-index: 999; white-space: nowrap;">
-                <thead>
-                    <tr>
-                        <th width="5%"></th>
-                        <TMPL_VAR GRAND_TOTAL>
-                        <th width="5%"></th>
-                    </tr>
-                </thead>
-            </table>
-        </td>
-        <tr height='25px'></tr>
-        </tr>
-        <tr valign="top">
-            <td width="50%">
-                <!--Accounts-->
-                <TMPL_VAR ACCOUNTS_1>
-                <TMPL_VAR ACCOUNTS_2>
-                <TMPL_VAR ACCOUNTS_3>
-                <TMPL_VAR ACCOUNTS_4>
-                <TMPL_VAR ACCOUNTS_5>
-                <TMPL_VAR ACCOUNTS_GOLD>
-                <!--Currency-->
-                <TMPL_VAR CURRENCY_RATES>
-            </td>
-            <td>
-                <!--Income vs Expenses -->
-                <div class = "shadow">
-                <table class='table'>
+    <div id="figures">
+        <TMPL_VAR GRAND_TOTAL>
+    </div>
+    <div id="columns">
+        <div id="left">
+            <TMPL_VAR ACCOUNTS>
+            <TMPL_VAR GOLD_HELD>
+            <TMPL_VAR CURRENCY_RATES>
+        </div>
+        <div id="right">
+            <!--Income vs Expenses -->
+            <div class="card">
+                <table id="flow">
                     <thead>
-                        <tr class='active'>
-                            <th id="ive_name">#</th>
-                            <th></th>
+                        <tr>
+                            <th id="ive_name" colspan="2"></th>
+                            <th id="ive_amount" class="text-right"></th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr>
-                            <td style='vertical-align:middle' width="70%">
-                            <div class='col-xs-11' style='min-width: 256px'>
-                                <div id="reportChart" width="312" height="256"></div>
-                            </div>
-                            </td>
-                            <td style='vertical-align:middle' width="30%">
-                            <div class='col-xs-11'>
-                                <table class='table'>
-                                    <thead>
-                                        <tr>
-                                            <th id='ive_type'>Type</th>
-                                            <th id='ive_amount' class="text-right">Amount</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <tr>
-                                            <td id='ive_income_l'>Income</td>
-                                            <td id='ive_income' class='money'></td>
-                                        </tr>
-                                        <tr>
-                                            <td id='ive_expenses_l'>Expenses</td>
-                                            <td id='ive_expenses' class='money'></td>
-                                        </tr>
-                                    </tbody>
-                                    <tfoot>
-                                        <tr class="total">
-                                            <td id='ive_difference_l'>Difference:</td>
-                                            <td id='ive_difference' class='money'></td>
-                                        </tr>
-                                    </tfoot>
-                                </table>
-                            <div class='col-xs-1'></div>
-                            </div>
-                            </td>
+                            <td id="ive_income_l"></td>
+                            <td class="bar-cell"><div id="ive_income_bar" class="bar"></div></td>
+                            <td id="ive_income" class="money"></td>
+                        </tr>
+                        <tr>
+                            <td id="ive_expenses_l"></td>
+                            <td class="bar-cell"><div id="ive_expenses_bar" class="bar"></div></td>
+                            <td id="ive_expenses" class="money"></td>
                         </tr>
                     </tbody>
+                    <tfoot>
+                        <tr class="total">
+                            <td id="ive_difference_l" colspan="2"></td>
+                            <td id="ive_difference" class="money gain"></td>
+                        </tr>
+                    </tfoot>
                 </table>
-                </div>
-                <script>
-                    var ive_json = <TMPL_VAR INCOME_VS_EXPENSES>;
-
-                    document.getElementById('ive_name').innerHTML=ive_json[0];
-                    document.getElementById('ive_type').innerHTML=ive_json['1'];
-                    document.getElementById('ive_amount').innerHTML=ive_json['2'];
-                    document.getElementById('ive_income_l').innerHTML=ive_json['3'];
-                    document.getElementById('ive_income').innerHTML=ive_json['4'];
-                    document.getElementById('ive_expenses_l').innerHTML=ive_json['5'];
-                    document.getElementById('ive_expenses').innerHTML=ive_json['6'];
-                    document.getElementById('ive_difference_l').innerHTML=ive_json['7'];
-                    document.getElementById('ive_difference').innerHTML=ive_json['8'];
-                    <!-- Chart -->
-                    var font_size = 10 + 4*(<TMPL_VAR HTMLSCALE>/100 -1);
-                    var data = {
-                        chart: { type : 'bar', foreColor: '<TMPL_VAR INCOME_VS_EXPENSES_FORECOLOR>', toolbar : { show : false } },
-                        dataLabels : { enabled : false },
-                        colors: [ <TMPL_VAR INCOME_VS_EXPENSES_COLORS> ],
-                        tooltip: {
-                            theme: "dark",
-                            y: {
-                                formatter: function(value) {
-                                var options = {
-                                    useGrouping: true,
-                                    minimumFractionDigits: <TMPL_VAR INCOME_VS_EXPENSES_CURR_SCALE>,
-                                    maximumFractionDigits: <TMPL_VAR INCOME_VS_EXPENSES_CURR_SCALE>,
-                                    groupingSeparator: '<TMPL_VAR INCOME_VS_EXPENSES_CURR_GROUP_SEPARATOR>',
-                                    decimalSeparator: '<TMPL_VAR INCOME_VS_EXPENSES_CURR_DECIMAL_POINT>'
-                                };
-
-                                    var formatted = value.toLocaleString('<TMPL_VAR LOCALE>', options);
-                                    return '<TMPL_VAR INCOME_VS_EXPENSES_CURR_PFX_SYMBOL>' + formatted + '<TMPL_VAR INCOME_VS_EXPENSES_CURR_SFX_SYMBOL>';
-                                }
-                            }
-                        },
-
-
-                        xaxis : { labels : { show : false }, categories : [ive_json[9]]},
-                        series : [
-                            {
-                                data : [ive_json[10]],
-                                name : ive_json[3]
-                            },
-                            {
-                                data : [ive_json[11]],
-                                name : ive_json[5]
-                            }
-                        ]
-                    };
-                    var chart = new ApexCharts(document.getElementById('reportChart'), data);
-                    chart.render();
-                </script>
-                <TMPL_VAR BILLS_AND_DEPOSITS>
-                <!--Top Withdrawals: Last 30 Days-->
-                <TMPL_VAR TOP_CATEGORIES>
-                <!--Transaction Statistics -->
-                <div class = "shadow">
-                <table class='table'>
-                <thead>
-                    <tr class='active'>
-                        <th id='stat_name'></th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody id='stats'>
-                </tbody>
+            </div>
+            <TMPL_VAR BILLS_AND_DEPOSITS>
+            <!--Top Withdrawals: Last 30 Days-->
+            <TMPL_VAR TOP_CATEGORIES>
+            <!--Transaction Statistics -->
+            <div class="card">
+                <table>
+                    <thead><tr><th id="stat_name"></th><th></th></tr></thead>
+                    <tbody id="stats"></tbody>
                 </table>
-                </div>
-                <!--Transaction Statistics end-->
-            </td>
-        </tr>
-    </table>
+            </div>
+        </div>
+    </div>
+    <!--always the last one-->
+    <TMPL_VAR GOLD_PLANS>
 </body>
 <script>
-    function toggleTable(id) {
-        var elem = document.getElementById(id)
-        var label = document.getElementById(id + "_label")
-        var hide = elem.style.display == "none"
-        if (hide) {
-            elem.style.display = ""
-            label.innerHTML = "[-]"
-        }
-        else {
-            elem.style.display = "none"
-            label.innerHTML = "[+]"
-        }
+    var ive_json = <TMPL_VAR INCOME_VS_EXPENSES>;
+    var ive_ids = ['ive_name', '', 'ive_amount', 'ive_income_l', 'ive_income',
+        'ive_expenses_l', 'ive_expenses', 'ive_difference_l', 'ive_difference'];
+    for (var i = 0; i < ive_ids.length; i++) {
+        if (ive_ids[i])
+            document.getElementById(ive_ids[i]).innerHTML = ive_json[i];
     }
-    function createTableRowContent(rowObject, data, cellType){
-        var rowContent = document.createElement(cellType);
-        var cell = document.createTextNode(data);
-
-        rowContent.appendChild(cell);
-        rowObject.appendChild(rowContent);
-    }
-    function createTableData(rowObject, data){
-        createTableRowContent(rowObject, data, 'td');
-    }
-    var t = <TMPL_VAR TOGGLES>;
-    for (var k in t) {
-        if (!t[k] && document.getElementById(k)){
-            toggleTable(k)
-        };
-    }
+    var income = Math.max(Number(ive_json[10]), 0);
+    var expenses = Math.max(Number(ive_json[11]), 0);
+    var most = Math.max(income, expenses);
+    document.getElementById('ive_income_bar').style.width = (most > 0 ? 100 * income / most : 0) + '%';
+    document.getElementById('ive_expenses_bar').style.width = (most > 0 ? 100 * expenses / most : 0) + '%';
 </script>
 <script>
-    var elements= document.getElementsByClassName("money");
-    for (var i = 0; i < elements.length; i++) {
-        var element = elements[i];
-        element.style.textAlign='right';
-        if (element.innerHTML.indexOf("-") > -1) {
-            element.style.color="#f75e5e";
-        }
-        element.style.whiteSpace = "nowrap";
+    function setToggle(id, isOpen) {
+        var label = document.getElementById(id + "_label");
+        label.className = "toggle";
+        label.innerHTML = isOpen ? "&#9660;" : "&#9654;";
+    }
+    function toggleTable(id) {
+        var elem = document.getElementById(id);
+        var hide = elem.style.display == "none";
+        elem.style.display = hide ? "" : "none";
+        setToggle(id, hide);
+    }
+    var labels = document.querySelectorAll("a[id$='_label']");
+    for (var i = 0; i < labels.length; i++)
+        setToggle(labels[i].id.slice(0, -6), true);
+    var t = <TMPL_VAR TOGGLES>;
+    for (var k in t) {
+        if (!t[k] && document.getElementById(k))
+            toggleTable(k);
     }
 </script>
 <script>
     var stats_json = <TMPL_VAR STATISTICS>;
     var tbody = document.getElementById('stats');
-    tbody.innerHTML = "";
-    for(var obj in stats_json){
-        if (obj != 'NAME') {
-            var row = document.createElement('tr');
-            createTableData(row, obj);
-            var cell = document.createElement("td");
-            var cellText = document.createTextNode(stats_json[obj]);
-            cell.style.textAlign='right';
-            cell.appendChild(cellText);
-            row.appendChild(cell);
-            tbody.appendChild(row);
-        } else {
-            document.getElementById('stat_name').innerHTML = stats_json[obj];
+    for (var name in stats_json) {
+        if (name == 'NAME') {
+            document.getElementById('stat_name').innerHTML = stats_json[name];
+            continue;
         }
+        var row = tbody.insertRow();
+        row.insertCell().textContent = name;
+        var cell = row.insertCell();
+        cell.textContent = stats_json[name];
+        cell.className = 'text-right';
+    }
+</script>
+<script>
+    var elements = document.getElementsByClassName("money");
+    for (var i = 0; i < elements.length; i++) {
+        var text = elements[i].textContent;
+        if (text.indexOf("-") > -1)
+            elements[i].classList.add("minus");
+        else if (elements[i].classList.contains("gain") && /[1-9]/.test(text))
+            elements[i].classList.add("plus");
     }
 </script>
 </html>

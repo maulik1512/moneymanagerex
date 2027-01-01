@@ -134,20 +134,8 @@ void DashboardPanel::insertDataIntoTemplate()
         PrefModel::instance().getHtmlScale()
     );
 
-    // Get curreny details to pass to report for Apexcharts
-    int64 base_currency_id = PrefModel::instance().getBaseCurrencyID();
-    const CurrencyData* base_currency_n = CurrencyModel::instance().get_idN_data_n(
-        base_currency_id
-    );
-
-    // Get locale to pass to reports for Apexcharts
-    // Stay blank of not set, currency override handled in Apexcharts call.
-    wxString locale = InfoModel::instance().getString("LOCALE", "en-US");
-    if (locale == "") {
-        locale = "en-US";
-    }
-    locale.Replace("_", "-");
-    m_htmlText_mLabel["LOCALE"] = locale;
+    m_htmlText_mLabel["THEME"] =
+        isDark(mmImage::themeMetaColour(mmImage::COLOR_LISTPANEL)) ? "dark" : "light";
 
     double tBalance = 0.0, tAccountBalance = 0.0, tReconciled = 0.0;
 
@@ -157,94 +145,53 @@ void DashboardPanel::insertDataIntoTemplate()
 
     // Jewellery & Gold
     htmlWidgetGold gold_widget;
-    m_htmlText_mLabel["ACCOUNTS_GOLD"] = gold_widget.getHTMLText(account_stats);
+    m_htmlText_mLabel["GOLD_PLANS"] = gold_widget.getPlansText(account_stats);
+    m_htmlText_mLabel["GOLD_HELD"] = gold_widget.getHeldText();
     tAccountBalance += gold_widget.get_plans();
     tReconciled     += gold_widget.get_plans_reconciled();
     tBalance        += gold_widget.get_digital() + gold_widget.get_jewellery();
 
-    int accountCount = 0;
-    wxString AccountsInfo;
-    bool isAccount = false;
-
+    // the sections without any row are blank
+    wxString sections;
     mmNavigatorItem* navinfo = mmNavigatorList::instance().getFirstActiveEntry();
     while (navinfo) {
         if (navinfo->navTyp == mmNavigatorItem::NAV_TYP_ACCOUNT) {
-            if (!isAccount) {
-                isAccount = true;
-                accountCount++;
-                AccountsInfo = wxString::Format("ACCOUNTS_%d", accountCount);
-                m_htmlText_mLabel[AccountsInfo] = R"(<div class="shadow">)";
-            }
-            m_htmlText_mLabel[AccountsInfo] +=
-                account_stats.displayAccounts(tAccountBalance, tReconciled, navinfo->type);
+            sections += account_stats.displayAccounts(tAccountBalance, tReconciled, navinfo->type);
         }
         else if (navinfo->type == mmNavigatorItem::TYPE_ID_INVESTMENT) {
-            if (isAccount) {
-               m_htmlText_mLabel[AccountsInfo] += "</div>";
-            }
-            isAccount = false;
-            accountCount++;
-            AccountsInfo = wxString::Format("ACCOUNTS_%d", accountCount);
-
-            m_htmlText_mLabel[AccountsInfo]= stocks_widget.getHTMLText();
+            sections += stocks_widget.getHTMLText();
             tBalance += stocks_widget.get_total();
-
             account_stats.displayAccounts(tBalance, tReconciled, mmNavigatorItem::TYPE_ID_SHARES);
-
         }
         else if (navinfo->type == mmNavigatorItem::TYPE_ID_ASSET) {
-            if (isAccount) {
-               m_htmlText_mLabel[AccountsInfo] += "</div>";
-            }
-            isAccount = false;
-            accountCount++;
-            AccountsInfo = wxString::Format("ACCOUNTS_%d", accountCount);
-
-            htmlWidgetAssets assets;
-            m_htmlText_mLabel[AccountsInfo] = assets.getHTMLText();
+            htmlWidgetAssets assets_widget;
+            sections += assets_widget.getHTMLText();
             // jewellery is counted already
             tBalance += AssetModel::instance().find_all_balance() - gold_widget.get_jewellery();
             account_stats.displayAccounts(tBalance, tReconciled, mmNavigatorItem::TYPE_ID_ASSET);
         }
         navinfo = mmNavigatorList::instance().getNextActiveEntry(navinfo);
     }
-    if (isAccount) {
-        m_htmlText_mLabel[AccountsInfo] +="</div>";
-    }
+    m_htmlText_mLabel["ACCOUNTS"] = sections;
 
+    // The parts add up to the net worth. Accounts are without the plans.
+    const double total = tBalance + tAccountBalance;
+    const double accounts = tAccountBalance - gold_widget.get_plans();
+    const double stocks = stocks_widget.get_total();
+    const double held = gold_widget.get_digital() + gold_widget.get_jewellery();
     htmlWidgetGrandTotals grand_totals;
-    m_htmlText_mLabel["GRAND_TOTAL"] = grand_totals.getHTMLText(
-        tBalance + tAccountBalance,
-        PrefModel::instance().getShowReconciledInHomePage() ? tReconciled : tAccountBalance,
-        AssetModel::instance().find_all_balance(),
-        stocks_widget.get_total() + gold_widget.get_digital()
-    );
+    m_htmlText_mLabel["GRAND_TOTAL"] = grand_totals.getHTMLText(total,
+        tReconciled - gold_widget.get_plans_reconciled(), {
+        { _t("Accounts"), accounts },
+        { _t("Stocks"), stocks },
+        { _t("Digital Gold & Jewellery"), held },
+        { _t("Assets"), total - accounts - stocks - held - gold_widget.get_plans() },
+        { GoldPanel::page_name(GoldPanel::PAGE_PLANS), gold_widget.get_plans() }
+    });
 
     //
     htmlWidgetIncomeVsExpenses income_vs_expenses;
     m_htmlText_mLabel["INCOME_VS_EXPENSES"] = income_vs_expenses.getHTMLText();
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_FORECOLOR"] =
-        mmImage::themeMetaString(mmImage::COLOR_REPORT_FORECOLOR);
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_COLORS"] =
-        wxString::Format("'%s', '%s'",
-            mmImage::themeMetaString(mmImage::COLOR_REPORT_CREDIT),
-            mmImage::themeMetaString(mmImage::COLOR_REPORT_DEBIT)
-        );
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_CURR_PFX_SYMBOL"] = base_currency_n
-        ? base_currency_n->m_prefix_symbol
-        : "$";
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_CURR_SFX_SYMBOL"] = base_currency_n
-        ? base_currency_n->m_suffix_symbol
-        : "";
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_CURR_GROUP_SEPARATOR"] = base_currency_n
-        ? base_currency_n->m_group_separator
-        : ",";
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_CURR_DECIMAL_POINT"] = base_currency_n
-        ? base_currency_n->m_decimal_point
-        : ".";
-    m_htmlText_mLabel["INCOME_VS_EXPENSES_CURR_SCALE"] = base_currency_n
-        ? wxString::Format("%d", static_cast<int>(log10(base_currency_n->m_scale.GetValue())))
-        : "";
 
     htmlWidgetBillsAndDeposits bills_and_deposits(_t("Upcoming Transactions"));
     m_htmlText_mLabel["BILLS_AND_DEPOSITS"] = bills_and_deposits.getHTMLText();
