@@ -1,10 +1,8 @@
 name: Update mmex.pot translation template
 
 on:
-  push:
-    branches:
-      - master
-      
+  workflow_dispatch:
+
 jobs:
   update-po-template:
     if: github.repository_owner == 'moneymanagerex'

@@ -2,9 +2,8 @@
 # Library versions and options follow the official .appveyor.yml.
 name: Windows Build
 
+# It never starts by itself. Start it by hand only when a build on GitHub is wanted.
 on:
-  push:
-    branches: [my-gold]
   workflow_dispatch:
 
 permissions:
