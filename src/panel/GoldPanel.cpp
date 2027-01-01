@@ -1043,12 +1043,6 @@ void GoldPanel::loadJewellery()
         // the colour of a row is not about its gain, so the sign is always shown
         const wxString plus = (f.has_gain && f.gain >= s_cent) ? "+" : "";
 
-        wxString status = piece.status_name(false);
-        if (piece.is_out())
-            status += " " + show_date(mmDate(piece.m_out_date));
-        if (piece.m_is_gift)
-            status += " (" + _t("Gift") + ")";
-
         Row row;
         row.id     = asset_d.m_id;
         row.icon   = GoldList::ICON_JEWELLERY;
@@ -1065,7 +1059,7 @@ void GoldPanel::loadJewellery()
             cell(has_metal, metal), cell(stones > 0, stones), cell(true, f.value),
             { f.has_gain ? plus + money(f.gain) : wxString(""), f.gain },
             { gain_percent.empty() ? wxString("") : plus + gain_percent, gain_percent.empty() ? 0.0 : f.gain / f.base },
-            { status }, cell(f.melted_left > 0, f.melted_left), { notes_text(asset_d, att_m) },
+            { piece.m_kept_at }, cell(f.melted_left > 0, f.melted_left), { notes_text(asset_d, att_m) },
             { piece.m_owner }, { piece.m_billing_name }
         };
         row.search_a    = search_texts(asset_d, piece);

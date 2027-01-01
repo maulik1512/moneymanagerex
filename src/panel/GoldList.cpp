@@ -107,7 +107,7 @@ const std::vector<ListColumnInfo>& GoldList::layout_info(LAYOUT layout)
         { 15, true, _n("Value Today"),     95,  _FR, true,  false },
         { 16, true, _n("Gain/Loss"),       95,  _FR, true,  false },
         { 17, true, _n("Gain/Loss %"),     80,  _FR, true,  false },
-        { 18, true, _n("Status"),          150, _FL, true,  false },
+        { 18, true, _n("Where It's Kept"), 150, _FL, true,  false },
         { 19, true, _n("Shop Balance"),    100, _FR, true,  false },
         { 20, true, _n("Notes"),           220, _FL, true,  false },
         // the widths and the order are saved by id: add new columns at the end
