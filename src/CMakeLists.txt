@@ -279,6 +279,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     model/CurrencyHistoryModel.h
     model/CurrencyModel.cpp
     model/CurrencyModel.h
+    model/DepositAccount.cpp
+    model/DepositAccount.h
     model/FieldModel.cpp
     model/FieldModel.h
     model/FieldValueModel.cpp
@@ -339,6 +341,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     panel/DashboardPanel.h
     panel/DashboardWidget.cpp
     panel/DashboardWidget.h
+    panel/DepositPanel.cpp
+    panel/DepositPanel.h
     panel/GoldList.cpp
     panel/GoldList.h
     panel/GoldPanel.cpp
@@ -403,6 +407,8 @@ add_executable(${MMEX_EXE} WIN32 MACOSX_BUNDLE
     dialog/CurrencyChoiceDialog.h
     dialog/DateRangeDialog.cpp
     dialog/DateRangeDialog.h
+    dialog/DepositDialog.cpp
+    dialog/DepositDialog.h
     dialog/DiagnosticsDialog.cpp
     dialog/DiagnosticsDialog.h
     dialog/FieldDialog.cpp

@@ -1114,10 +1114,15 @@ static wxComboBox* add_combo(
 // The first line of the notes in the payments for a gift.
 static wxString gift_note(const GoldPiece& piece)
 {
-    return !piece.m_to_give ? wxString("") :
-        _t("Gift for") + " " + piece.m_given_to + (piece.m_given_occasion.empty()
-            ? wxString("") : wxString(" (" + piece.m_given_occasion + ")")
-        );
+    if (!piece.m_to_give)
+        return "";
+    // the person and the occasion are optional
+    wxString note = _t("Gift");
+    if (!piece.m_given_to.empty())
+        note = _t("Gift for") + " " + piece.m_given_to;
+    if (!piece.m_given_occasion.empty())
+        note += " (" + piece.m_given_occasion + ")";
+    return note;
 }
 
 // A panel for rows that are shown or hidden together.
@@ -2517,7 +2522,7 @@ void GoldPieceDialog::createPurchaseBox(int64 id)
         w_give_panel = add_rows(panel, content);
         addPurchaseRow(w_give_panel->GetSizer());
         const bool is_give = m_piece.m_to_give;
-        add_label(w_give_panel, m_left_a.back(), _t("Given To"), true);
+        add_label(w_give_panel, m_left_a.back(), _t("Given To"));
         w_given_to_combo = add_combo(w_give_panel, m_left_a.back(),
             is_give ? m_piece.m_given_to : wxString(""), person_a
         );
@@ -3673,7 +3678,8 @@ bool GoldPieceDialog::checkPlan(int64 plan_id)
     if (!GoldPlan::find(plan_id, plan))
         return false;
     const GoldPlan::State s = plan.state();
-    if (!s.complete && !confirm(this, _t("Not all instalments of this plan are paid.")))
+    // after money was taken out, no more instalments are asked for
+    if (s.is_due() && !confirm(this, _t("Not all instalments of this plan are paid.")))
         return false;
     // with a gain or loss, the final value is known
     return s.has_gain || s.bonus_in + s_cent >= plan.m_bonus || confirm(this,
@@ -3726,7 +3732,8 @@ void GoldPieceDialog::onOk(wxCommandEvent& WXUNUSED(event))
     GoldPiece piece = typedPiece();
     if (!checkBill(piece))
         return;
-    if (piece.is_given() && piece.m_given_to.empty())
+    // for what was bought as a gift, the person is optional
+    if (piece.is_given() && !piece.m_to_give && piece.m_given_to.empty())
         return warn(this, _t("Enter the person who gets this gift."));
 
     const mmDate date = mmDate(w_date_picker->GetValue());
@@ -3852,13 +3859,14 @@ bool GoldPieceDialog::save(GoldPiece& piece, int64 gold_id, double grams)
             // nothing is left in the plan: it is finished
             account_d.m_status = AccountStatus(AccountStatus::e_closed);
             ok = AccountModel::instance().save_data_n(account_d) != nullptr;
-            ok = ok && plan.update_schedule();
         }
         else if (account_d.is_closed() && it.second < s_cent && balance >= s_cent) {
             // it was used up, and it has money again
             account_d.m_status = AccountStatus(AccountStatus::e_open);
             ok = AccountModel::instance().save_data_n(account_d) != nullptr;
         }
+        // if the plan is not used any more, the next instalment is asked for again
+        ok = ok && plan.update_schedule();
     }
     return end_save(ok);
 }
@@ -4893,6 +4901,9 @@ static bool delete_piece(wxWindow* win, int64 asset_id)
         AccountData account_d = *AccountModel::instance().get_idN_data_n(plan_id);
         account_d.m_status = AccountStatus(AccountStatus::e_open);
         ok = ok && AccountModel::instance().save_data_n(account_d);
+        GoldPlan plan;
+        if (ok && GoldPlan::find(plan_id, plan))
+            ok = plan.update_schedule();
     }
     if (!end_save(ok)) {
         save_failed(win);
@@ -4993,6 +5004,11 @@ static bool run_plan(wxWindow* win, GoldAction action, const GoldPlan& plan)
             warn(win, _t("All instalments of this plan are paid."));
             return false;
         }
+        // one that was paid before may still have to be added
+        if (s.is_used() && !confirm(win,
+            _t("Money was taken out of this plan already, so no more instalments are asked for.")
+        ))
+            return false;
         return GoldPlanEntryDialog(win, plan, false).ShowModal() == wxID_OK;
     case GoldAction::PLAN_BONUS:
         return GoldPlanEntryDialog(win, plan, true).ShowModal() == wxID_OK;

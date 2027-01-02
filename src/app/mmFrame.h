@@ -38,6 +38,7 @@ Copyright (C) 2025, 2026 Klaus Wich
 #include "model/Journal.h"
 
 enum class GoldAction;
+enum class DepositAction;
 
 class BudgetPanel;
 class CommitCallbackHook;
@@ -194,6 +195,9 @@ public:
         MENU_TREEPOPUP_ACCOUNT_VIEWFAVORITE,
         MENU_TREEPOPUP_ACCOUNT_VIEWOPEN,
         MENU_TREEPOPUP_ACCOUNT_VIEWCLOSED,
+        // the commands for deposits; the order of DepositAction
+        MENU_DEPOSIT_FIRST,
+        MENU_DEPOSIT_LAST = MENU_DEPOSIT_FIRST + 30,
         AUTO_REPEAT_TRANSACTIONS_TIMER_ID,
     };
 
@@ -293,6 +297,9 @@ public:
     void openGoldPage(int64 page);
     // type: GoldReport::TYPE
     void openGoldReport(int type);
+    // Deposits and provident funds
+    // ask the user and save, then refresh the navigator and the page
+    void runDepositAction(DepositAction action, int64 id);
 
     void SetNavTreeSelection(wxTreeItemId id);
     wxTreeItemId GetNavTreeSelection() const;
@@ -331,8 +338,12 @@ private:
     void createGoldPage(int64 page);
     void refreshAfterGold();
     void showGoldPopupMenu(int64 page, const wxPoint& pt);
+    void createDepositPage();
+    void showDepositPopupMenu(const wxPoint& pt);
+    void OnDepositMenu(wxCommandEvent& event);
     void setNavTreeImages();
     wxTreeItemId addNavTreeGold(const wxTreeItemId& root);
+    wxTreeItemId addNavTreeDeposits(const wxTreeItemId& root);
     wxTreeItemId findNavTreeItem(const wxTreeItemId& parent, int type, int64 id);
     bool selectNavTreeData(int type, int64 id);
 

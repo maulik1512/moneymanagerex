@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 #include "model/AccountModel.h"
 #include "model/SchedModel.h"
 #include "model/CurrencyHistoryModel.h"
+#include "model/GoldPlan.h"
 #include "htmlbuilder.h"
 #include "app/mmFrame.h"
 
@@ -163,6 +164,9 @@ void FlowReport::getTransactions()
             sched_d.m_to_account_id_n
         ) != m_account_id.end();
         if (!isAccountFound && !isToAccountFound)
+            continue;
+        // no more instalments of a gold plan after money was taken out
+        if (sched_d.is_transfer() && GoldPlan::is_used_plan(sched_d.m_to_account_id_n))
             continue;
 
         Repeat repeat = sched_d.m_repeat;

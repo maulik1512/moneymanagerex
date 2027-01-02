@@ -26,12 +26,14 @@ Copyright (C) 2025, 2026 Klaus Wich
 
 #include "base/_constants.h"
 #include "base/mmDate.h"
+#include "util/_util.h"
 #include "util/mmNavigatorList.h"
 
 #include "model/AssetModel.h"
 #include "model/CategoryModel.h"
 #include "model/CurrencyHistoryModel.h"
 #include "model/CurrencyModel.h"
+#include "model/DepositAccount.h"
 #include "model/Gold.h"
 #include "model/GoldPlan.h"
 #include "model/PayeeModel.h"
@@ -323,6 +325,9 @@ const wxString htmlWidgetBillsAndDeposits::getHTMLText()
         // Stop searching
         if (pay_days > 14)
             break;
+        // no more instalments of a gold plan after money was taken out
+        if (sched_d.is_transfer() && GoldPlan::is_used_plan(sched_d.m_to_account_id_n))
+            continue;
         mmDate due_date = sched_d.m_due_date;
         int due_days = due_date.daysSince(today);
 
@@ -880,12 +885,16 @@ const wxString htmlWidgetGold::getPlansText(htmlWidgetAccounts& accounts)
         const double balance = (account_d.m_open_balance + stats.second) * rate;
         m_plans            += balance;
         m_plans_reconciled += (account_d.m_open_balance + stats.first) * rate;
-        if (std::abs(balance) < 0.005)
+        const GoldPlan::State s = plan.state();
+        if (std::abs(balance) < 0.005 ||
+            (s.status == GoldPlan::REDEEMED && s.shown_balance() == 0.0)
+        )
             continue;
         body += "<tr>" + gold_name_cell("acct:" + account_d.m_id.ToString(), account_d.m_name);
-        body += "<td class='text-right' nowrap>" +
-            wxString::Format(_t("%d of %d instalments"), plan.state().paid, plan.m_months) +
-            "</td>\n";
+        body += "<td class='text-right' nowrap>" + (s.is_due()
+            ? wxString::Format(_t("%d of %d instalments"), s.paid, plan.m_months)
+            : wxString(s.status_name())
+        ) + "</td>\n";
         body += wxString::Format("<td class='money' sorttable_customkey='%f' colspan='2' nowrap>%s</td></tr>\n",
             balance, CurrencyModel::instance().toCurrency(balance)
         );
@@ -907,6 +916,63 @@ const wxString htmlWidgetGold::getPlansText(htmlWidgetAccounts& accounts)
     output += "</tbody><tfoot><tr class ='total'><td>" + _t("Total:") + "</td>\n<td></td>\n";
     output += "<td class='money' colspan='2'>" + CurrencyModel::instance().toCurrency(m_plans) +
         "</td></tr></tfoot></table>\n</div>";
+    return output;
+}
+
+const wxString htmlWidgetDeposits::getHTMLText()
+{
+    mmDate today = mmDate::today();
+    wxString body;
+    for (const DepositAccount& deposit : DepositAccount::find_all()) {
+        const AccountData account_d = *deposit.account_n();
+        if (account_d.is_closed() || (
+            deposit.m_kind != DepositAccount::FD &&
+            deposit.m_kind != DepositAccount::RD &&
+            deposit.m_kind != DepositAccount::PPF
+        ))
+            continue;
+        const DepositAccount::State s = deposit.state();
+        if (!s.has_maturity)
+            continue;
+        mmDate maturity = s.maturity;
+        const int days = maturity.daysSince(today);
+        if (days > 90)
+            continue;
+
+        const double rate = CurrencyHistoryModel::instance().get_id_date_rate(
+            account_d.m_currency_id
+        );
+        const double balance = s.balance * rate;
+        wxString details = (days > 0)
+            ? wxString::Format(wxPLURAL("%d day left", "%d days left", days), days)
+            : wxString(_t("Matured"));
+        details += "<br>" + mmGetDateForDisplay(s.maturity.isoDate());
+        if (DepositAccount::has_term(deposit.m_kind))
+            details += "<br>" + wxString::Format(_t("%s (estimate)"),
+                CurrencyModel::instance().toCurrency(s.maturity_amount * rate)
+            );
+        body += "<tr>" + gold_name_cell("acct:" + account_d.m_id.ToString(), account_d.m_name);
+        body += "<td class='text-right' sorttable_customkey='" + wxString::Format("%d", days) +
+            "' nowrap>" + details + "</td>\n";
+        body += wxString::Format("<td class='money' sorttable_customkey='%f' colspan='2' nowrap>%s</td></tr>\n",
+            balance, CurrencyModel::instance().toCurrency(balance)
+        );
+    }
+    if (body.empty())
+        return "";
+
+    const wxString id = "DEPOSITS_SOON";
+    wxString output = R"(<div class="card">)";
+    output += "<table class = 'sortable table'>\n";
+    output += R"(<col style="width:40%"><col style="width:35%"><col style="width:25%">)";
+    output += "<thead><tr><th nowrap>\n" + _t("Deposits Maturing Soon");
+    output += "</th><th class = 'text-right'>" + _t("Maturity") + "</th>\n";
+    output += "<th class = 'text-right'>" + _t("Balance") + "</th>\n";
+    output += gold_toggle_cell(id);
+    output += "</tr></thead>\n";
+    output += wxString::Format("<tbody id = '%s'>\n", id);
+    output += body;
+    output += "</tbody></table>\n</div>";
     return output;
 }
 

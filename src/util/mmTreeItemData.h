@@ -47,6 +47,7 @@ public:
         FILTER_REPORT,
         MENU_REPORT,
         GOLD,       // id: GoldPanel::PAGE, or a digital gold account
+        DEPOSITS,   // the list of deposits and provident fund accounts
         DO_NOTHING
     };
 

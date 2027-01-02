@@ -45,11 +45,13 @@
 
 #include "model/_all.h"
 #include "model/GoldPlan.h"
+#include "model/DepositAccount.h"
 #include "model/PrefModel.h"
 #include "model/Journal.h"
 
 #include "manager/DateRangeManager.h"
 #include "dialog/GoldDialog.h"
+#include "dialog/DepositDialog.h"
 #include "dialog/SplitDialog.h"
 #include "dialog/AttachmentDialog.h"
 #include "dialog/SchedDialog.h"
@@ -1127,11 +1129,15 @@ void JournalPanel::updatePlanControls()
         });
     if (s.has_profit())
         item_a.push_back({ _t("Profit/Loss"), plan.profit_text(s.profit(), s.paid_in) });
-    if (!s.complete && is_open)
+    if (s.is_due() && is_open)
         item_a.push_back({ _t("Next Due"), mmGetDateForDisplay(s.next_due.isoDate()) });
-    item_a.push_back({ _t("Last Instalment"),
-        mmGetDateForDisplay(plan.due_date(plan.m_months - 1).isoDate())
-    });
+    // after money was taken out, no instalment is asked for
+    if (!s.is_used())
+        item_a.push_back({ _t("Last Instalment"),
+            mmGetDateForDisplay(plan.due_date(plan.m_months - 1).isoDate())
+        });
+    if (!s.is_due())
+        item_a.push_back({ _t("Status"), s.status_name() });
     item_a.push_back({ _t("Instalments"),
         wxString::Format(_t("%d of %d"), s.paid, plan.m_months)
     });
@@ -1140,10 +1146,150 @@ void JournalPanel::updatePlanControls()
     w_plan_gauge->SetValue(std::clamp(s.paid, 0, std::max(plan.m_months, 1)));
 }
 
+// The state of a deposit, an EPF, a PPF or an NPS account, below the balance of its
+// account, and the button for what can be done with it.
+void JournalPanel::createDepositControls()
+{
+    m_deposit_totals = std::make_unique<GoldTotals>(this);
+    w_deposit_gauge = new wxGauge(this, wxID_ANY, 100,
+        wxDefaultPosition, FromDIP(wxSize(100, 16))
+    );
+    m_deposit_totals->sizer()->Add(w_deposit_gauge, 0, wxBOTTOM, FromDIP(4));
+    // below the balance, which is the first item, with the same left edge
+    GetSizer()->Insert(1, m_deposit_totals->sizer(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 7);
+    m_deposit_totals->hide();
+
+    if (w_plan_btn_sizer) {
+        wxWindow* win = w_attachment_btn->GetParent();
+        w_deposit_btn = new wxButton(win, wxID_ANY, _tu("&Deposit…"));
+        w_deposit_btn->MoveAfterInTabOrder(w_attachment_btn);
+        w_plan_btn_sizer->Add(w_deposit_btn, 0, wxRIGHT, 2);
+        w_deposit_btn->Hide();
+        w_deposit_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            const auto item_a = deposit_actions(m_account_id);
+            if (item_a.empty())
+                return;
+            wxMenu menu;
+            for (size_t i = 0; i < item_a.size(); ++i)
+                menu.Append(static_cast<int>(i) + 1, item_a[i].second);
+            const int i = w_deposit_btn->GetPopupMenuSelectionFromUser(
+                menu, wxPoint(0, w_deposit_btn->GetSize().GetHeight())
+            );
+            if (i >= 1 && i <= static_cast<int>(item_a.size()))
+                w_frame->runDepositAction(item_a[i - 1].first, m_account_id);
+        });
+    }
+}
+
+void JournalPanel::updateDepositControls()
+{
+    DepositAccount deposit;
+    const bool is_deposit = isAccount() && DepositAccount::find(m_account_id, deposit);
+    if (!m_deposit_totals) {
+        if (!is_deposit)
+            return;
+        createDepositControls();
+        mmThemeAutoColour(this);
+    }
+    if (!is_deposit) {
+        m_deposit_totals->hide();
+        if (w_deposit_btn && w_deposit_btn->IsShown()) {
+            w_deposit_btn->Hide();
+            w_deposit_btn->GetParent()->Layout();
+        }
+        return;
+    }
+
+    // a closed deposit is final; an ordinary account has the commands in the navigator
+    const bool is_open = deposit.account_n()->is_open();
+    if (w_deposit_btn) {
+        w_deposit_btn->SetLabelText(DepositAccount::kind_name(deposit.m_kind) + _tu("…"));
+        if (w_deposit_btn->IsShown() != is_open) {
+            w_deposit_btn->Show(is_open);
+            w_deposit_btn->GetParent()->Layout();
+        }
+    }
+
+    const DepositAccount::State s = deposit.state();
+    const wxString estimate = " (" + _t("estimate") + ")";
+    auto money = [this](double value) {
+        return AccountModel::instance().value_number_currency(*m_account_n, value);
+    };
+    auto date = [](const mmDate& value) {
+        return mmGetDateForDisplay(value.isoDate());
+    };
+    const bool is_term = DepositAccount::has_term(deposit.m_kind);
+
+    std::vector<GoldTotals::Item> item_a = { { _t("Put In"), money(s.put_in) } };
+    if (deposit.m_kind == DepositAccount::NPS) {
+        // The value is what was entered. The gain is the value and what was taken
+        // out, less what was put in; it is the growth that was recorded.
+        item_a.push_back({ _t("Gain"), money(s.growth) });
+    }
+    else {
+        item_a.push_back({
+            is_term ? _t("Interest Added") : _t("Interest / Employer Share Added"), money(s.growth)
+        });
+    }
+    if (!is_term && (s.taken_out > 0.005))
+        item_a.push_back({ _t("Taken Out"), money(s.taken_out) });
+    if (s.loss > 0.005)
+        item_a.push_back({ _t("Loss"), money(s.loss) });
+    item_a.push_back({ _t("Balance"), money(s.balance) });
+    item_a.push_back({ _t("Status"), DepositAccount::status_name(s.status) });
+
+    if (is_term) {
+        if (s.has_estimate)
+            item_a.push_back({ _t("Estimated Value Today") + estimate, money(s.estimate) });
+        if (s.has_maturity) {
+            item_a.push_back({ _t("Maturity Date"), date(s.maturity) });
+            item_a.push_back({ _t("Estimated Maturity Amount") + estimate, money(s.maturity_amount) });
+            if (s.status != DepositAccount::CLOSED)
+                item_a.push_back({ _t("Months Left"), wxString::Format("%d", s.months_left) });
+        }
+        if (deposit.m_kind == DepositAccount::RD) {
+            item_a.push_back({ _t("Instalments"),
+                wxString::Format(_t("%d of %d"), s.paid, deposit.term_months())
+            });
+            if (!s.complete && is_open)
+                item_a.push_back({ _t("Next Due"), date(s.next_due) });
+        }
+        if (s.late_money)
+            item_a.push_back({ _t("Notice"),
+                _t("Money was added after the deposit was opened. A fixed deposit is paid once.")
+            });
+    }
+    else {
+        if (deposit.m_kind == DepositAccount::PPF && s.has_maturity)
+            item_a.push_back({ _t("Maturity Date"), date(s.maturity) });
+        if (deposit.m_kind == DepositAccount::PPF)
+            item_a.push_back({ _t("Put In This Year"), money(s.year_put_in) });
+        if (deposit.m_kind != DepositAccount::NPS && deposit.m_rate > 0)
+            item_a.push_back({ _t("Declared Rate"), wxString::Format("%.2f%%", deposit.m_rate) });
+        if (s.has_year_interest)
+            item_a.push_back({
+                wxString::Format(_t("Estimated Interest This Year (%d Months)"), s.year_months) + estimate,
+                money(s.year_interest)
+            });
+    }
+    m_deposit_totals->show(item_a);
+
+    // the part of the term that has passed
+    w_deposit_gauge->Show(is_term);
+    if (is_term) {
+        const int months = std::max(deposit.term_months(), 1);
+        const int passed = (s.status == DepositAccount::RUNNING)
+            ? months - std::min(s.months_left, months) : months;
+        w_deposit_gauge->SetRange(months);
+        w_deposit_gauge->SetValue(std::clamp(passed, 0, months));
+    }
+}
+
 void JournalPanel::updateHeader()
 {
     mmTiming timing("account page: header");
     updatePlanControls();
+    updateDepositControls();
     w_header_text->SetLabelText(getPanelTitle());
     w_header_credit->Hide();
     if (m_account_n) {

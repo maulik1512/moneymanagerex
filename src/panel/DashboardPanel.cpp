@@ -151,6 +151,10 @@ void DashboardPanel::insertDataIntoTemplate()
     tReconciled     += gold_widget.get_plans_reconciled();
     tBalance        += gold_widget.get_digital() + gold_widget.get_jewellery();
 
+    // Deposits are ordinary accounts in the totals; this only lists those that mature soon.
+    htmlWidgetDeposits deposits_widget;
+    m_htmlText_mLabel["DEPOSITS_SOON"] = deposits_widget.getHTMLText();
+
     // the sections without any row are blank
     wxString sections;
     mmNavigatorItem* navinfo = mmNavigatorList::instance().getFirstActiveEntry();
@@ -286,7 +290,7 @@ void DashboardPanel::onLinkClicked(wxWebViewEvent& event)
     const wxString type[] = { "TOP_CATEGORIES", "INVEST", "ACCOUNTS_INFO"
         ,"CARD_ACCOUNTS_INFO" ,"CASH_ACCOUNTS_INFO", "LOAN_ACCOUNTS_INFO"
         , "TERM_ACCOUNTS_INFO", "ASSETS", "SHARE_ACCOUNTS_INFO"
-        , "CURRENCY_RATES", "BILLS_AND_DEPOSITS", "GOLD_ACCOUNTS", "GOLD_HELD" };
+        , "CURRENCY_RATES", "BILLS_AND_DEPOSITS", "GOLD_ACCOUNTS", "GOLD_HELD", "DEPOSITS_SOON" };
 
     for (const auto& entry : type) {
         if (name != entry) continue;

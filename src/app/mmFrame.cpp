@@ -50,10 +50,12 @@
 #include "model/_all.h"
 #include "model/Gold.h"
 #include "model/GoldPlan.h"
+#include "model/DepositAccount.h"
 
 #include "panel/AssetPanel.h"
 #include "panel/BudgetPanel.h"
 #include "panel/DashboardPanel.h"
+#include "panel/DepositPanel.h"
 #include "panel/GoldPanel.h"
 #include "panel/HelpPanel.h"
 #include "panel/JournalList.h"
@@ -76,6 +78,7 @@
 #include "dialog/AttachmentDialog.h"
 #include "dialog/BudgetYearDialog.h"
 #include "dialog/CurrencyChoiceDialog.h"
+#include "dialog/DepositDialog.h"
 #include "dialog/DiagnosticsDialog.h"
 #include "dialog/MergeCategoryDialog.h"
 #include "dialog/MergePayeeDialog.h"
@@ -200,6 +203,7 @@ EVT_MENU(MENU_DB_COOKIE_RESET,                 mmFrame::OnCookieReset)
 
 EVT_MENU(MENU_ASSETS,                          mmFrame::OnAssets)
 EVT_MENU(MENU_GOLD,                            mmFrame::OnGold)
+EVT_MENU_RANGE(MENU_DEPOSIT_FIRST, MENU_DEPOSIT_LAST, mmFrame::OnDepositMenu)
 EVT_MENU(MENU_CURRENCY,                        mmFrame::OnCurrency)
 EVT_MENU(MENU_RATES,                           mmFrame::OnRates)
 EVT_MENU(MENU_TRANSACTIONREPORT,               mmFrame::OnTransactionReport)
@@ -637,6 +641,10 @@ void mmFrame::OnAutoRepeatTransactionsTimer(wxTimerEvent& /*event*/)
         if (sched_d.m_due_date.daysSince(today) > 0)
             continue;
 
+        // no more instalments of a gold plan after money was taken out
+        if (sched_d.is_transfer() && GoldPlan::is_used_plan(sched_d.m_to_account_id_n))
+            continue;
+
         bool is_allowed = SchedModel::instance().is_data_allowed(sched_d);
         if (sched_d.m_repeat.m_mode.id() == RepeatMode::e_suggested) {
             if (is_allowed) {
@@ -947,17 +955,20 @@ void mmFrame::DoRecreateNavTreeControl(bool home_page)
     wxTreeItemId trash;
 
     wxTreeItemId goldSection;
+    wxTreeItemId depositSection;
 
     mmNavigatorItem* navinfo = mmNavigatorList::instance().getFirstActiveEntry();
     while (navinfo) {
-        // Jewellery & Gold comes after the accounts
+        // Jewellery & Gold, and the deposits, come after the accounts
         if (!goldSection && (
             navinfo->type == mmNavigatorItem::NAV_ENTRY_BUDGET_PLANNER ||
             navinfo->type == mmNavigatorItem::NAV_ENTRY_TRANSACTION_REPORT ||
             navinfo->type == mmNavigatorItem::NAV_ENTRY_REPORTS ||
             navinfo->type == mmNavigatorItem::NAV_ENTRY_GRM
-        ))
+        )) {
+            depositSection = addNavTreeDeposits(root);
             goldSection = addNavTreeGold(root);
+        }
 
         wxString tname = navinfo->navTyp < mmNavigatorItem::NAV_ENTRY_size ? wxGetTranslation(navinfo->name) : navinfo->name;
         switch (navinfo->type) {
@@ -1038,8 +1049,10 @@ void mmFrame::DoRecreateNavTreeControl(bool home_page)
         // get next:
         navinfo = mmNavigatorList::instance().getNextActiveEntry(navinfo);
     }
-    if (!goldSection)
+    if (!goldSection) {
+        depositSection = addNavTreeDeposits(root);
         goldSection = addNavTreeGold(root);
+    }
     const wxTreeItemId goldPlans = findNavTreeItem(
         goldSection, mmTreeItemData::GOLD, GoldPanel::PAGE_PLANS
     );
@@ -1096,6 +1109,10 @@ void mmFrame::DoRecreateNavTreeControl(bool home_page)
             }
             if (DigitalGold::is_gold(account_d.m_id)) {
                 addNavTreeItem(goldDigital, account_d.m_name, accountImg, mmTreeItemData::GOLD, account_d.m_id);
+                continue;
+            }
+            if (DepositAccount::is_deposit(account_d.m_id)) {
+                addNavTreeItem(depositSection, account_d.m_name, accountImg, mmTreeItemData::CHECKING, account_d.m_id);
                 continue;
             }
 
@@ -1464,6 +1481,9 @@ void mmFrame::navTreeSelection(wxTreeItemId selectedItem)
     case mmTreeItemData::GOLD:
         return createGoldPage(iData->getId());
 
+    case mmTreeItemData::DEPOSITS:
+        return createDepositPage();
+
     case mmTreeItemData::BILLS:
         return OnBillsDeposits(e);
     case mmTreeItemData::FILTER:
@@ -1762,6 +1782,8 @@ void mmFrame::showTreePopupMenu(const wxTreeItemId& id, const wxPoint& pt)
         break;
     case mmTreeItemData::GOLD:
         return showGoldPopupMenu(iData->getId(), pt);
+    case mmTreeItemData::DEPOSITS:
+        return showDepositPopupMenu(pt);
     case mmTreeItemData::INVESTMENT: {
         acct_id = iData->getId();
         const AccountData* account_n = AccountModel::instance().get_idN_data_n(acct_id);
@@ -1794,6 +1816,18 @@ void mmFrame::showTreePopupMenu(const wxTreeItemId& id, const wxPoint& pt)
             menu.AppendSeparator();
             menu.Append(MENU_TREEPOPUP_EDIT, _tu("&Edit Account…"));
             menu.Append(MENU_TREEPOPUP_REALLOCATE, _tu("&Change Account Type…"));
+            // the commands that fit the account: a deposit, or an account that can become one
+            {
+                const auto deposit_a = deposit_actions(acct_id);
+                if (!deposit_a.empty()) {
+                    menu.AppendSeparator();
+                    for (const auto& deposit : deposit_a) {
+                        menu.Append(
+                            MENU_DEPOSIT_FIRST + static_cast<int>(deposit.first), deposit.second
+                        );
+                    }
+                }
+            }
             menu.AppendSeparator();
             menu.Append(MENU_TREEPOPUP_DELETE, _tu("&Delete Account…"));
 
@@ -3259,6 +3293,9 @@ void mmFrame::refreshPanelData()
     case mmID_GOLD:
         dynamic_cast<GoldPanel*>(panelCurrent_)->refreshList();
         break;
+    case mmID_DEPOSITS:
+        dynamic_cast<DepositPanel*>(panelCurrent_)->refreshList();
+        break;
     case mmID_BILLS:
         wxDynamicCast(panelCurrent_, SchedPanel)->refreshList();
         break;
@@ -4211,6 +4248,66 @@ void mmFrame::showGoldPopupMenu(int64 page, const wxPoint& pt)
     const int i = GetPopupMenuSelectionFromUser(menu, pt);
     if (i >= 1 && i <= static_cast<int>(item_a.size()))
         runGoldAction(item_a[i - 1].first, -1);
+}
+
+// -- Deposits and provident funds
+
+wxTreeItemId mmFrame::addNavTreeDeposits(const wxTreeItemId& root)
+{
+    return addNavTreeSection(root, DepositPanel::page_name(),
+        mmImage::img::TERMACCOUNT_NORMAL_PNG, mmTreeItemData::DEPOSITS, -1
+    );
+}
+
+void mmFrame::createDepositPage()
+{
+    mmTiming timing("deposit page");
+    DepositPanel* deposit_panel = (panelCurrent_ && panelCurrent_->GetId() == mmID_DEPOSITS)
+        ? dynamic_cast<DepositPanel*>(panelCurrent_)
+        : nullptr;
+    if (deposit_panel) {
+        deposit_panel->refreshList();
+    }
+    else {
+        DoWindowsFreezeThaw(homePanel_);
+        wxSizer* sizer = cleanupHomePanel();
+        panelCurrent_ = new DepositPanel(this, homePanel_, mmID_DEPOSITS);
+        sizer->Add(panelCurrent_, 1, wxGROW | wxALL, 1);
+        homePanel_->Layout();
+        DoWindowsFreezeThaw(homePanel_);
+    }
+    menuPrintingEnable(true);
+}
+
+void mmFrame::runDepositAction(DepositAction action, int64 id)
+{
+    CallAfter([this, action, id]() {
+        if (m_db && run_deposit_action(this, action, id))
+            refreshAfterGold();
+    });
+}
+
+void mmFrame::OnDepositMenu(wxCommandEvent& event)
+{
+    const int64 id = selectedItemData_ ? selectedItemData_->getId() : int64(-1);
+    runDepositAction(static_cast<DepositAction>(event.GetId() - MENU_DEPOSIT_FIRST), id);
+}
+
+void mmFrame::showDepositPopupMenu(const wxPoint& pt)
+{
+    const std::vector<std::pair<DepositAction, wxString>> item_a = {
+        { DepositAction::NEW_FD,  _tu("New &Fixed Deposit…") },
+        { DepositAction::NEW_RD,  _tu("New &Recurring Deposit…") },
+        { DepositAction::NEW_EPF, _tu("New &EPF Account…") },
+        { DepositAction::NEW_PPF, _tu("New &PPF Account…") },
+        { DepositAction::NEW_NPS, _tu("New &NPS Account…") }
+    };
+    wxMenu menu;
+    for (size_t i = 0; i < item_a.size(); ++i)
+        menu.Append(static_cast<int>(i) + 1, item_a[i].second);
+    const int i = GetPopupMenuSelectionFromUser(menu, pt);
+    if (i >= 1 && i <= static_cast<int>(item_a.size()))
+        runDepositAction(item_a[i - 1].first, -1);
 }
 
 void mmFrame::OnAssets(wxCommandEvent& /*event*/)

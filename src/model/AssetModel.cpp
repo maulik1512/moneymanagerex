@@ -19,6 +19,10 @@
  ********************************************************/
 
 #include "AssetModel.h"
+
+#include <algorithm>
+#include <cmath>
+
 #include "TrxLinkModel.h"
 #include "CurrencyHistoryModel.h"
 #include "Gold.h"
@@ -139,20 +143,21 @@ const std::pair<double, double> AssetModel::get_data_value_date(
     if (date < asset_d.m_start_date)
         return balance;
 
-    mmChoiceId change_id = asset_d.m_change.id();
-    double daily_rate = asset_d.m_change_rate / 36500.0;
-    auto apply_change = [change_id, daily_rate](double& value, mmDate from_date, mmDate to_date) {
-        if (change_id == AssetChange::e_none)
-            return;
-
-        double days = static_cast<double>(to_date.daysSince(from_date));
-
-        if (change_id == AssetChange::e_appreciates) {
-            value *= exp(daily_rate * days);
-        }
-        else if (change_id == AssetChange::e_depreciates) {
-            value *= exp(-daily_rate * days);
-        }
+    // The value changes in one year by exactly the rate that the user has typed.
+    // It never goes below zero. Jewellery does not use a rate: its value is its
+    // metal and stones, see GoldPiece::apply_value().
+    double year_factor = 1.0;
+    if (!GoldPiece::is_jewellery(asset_d)) {
+        const mmChoiceId change_id = asset_d.m_change.id();
+        if (change_id == AssetChange::e_appreciates)
+            year_factor = 1.0 + asset_d.m_change_rate / 100.0;
+        else if (change_id == AssetChange::e_depreciates)
+            year_factor = 1.0 - asset_d.m_change_rate / 100.0;
+        year_factor = std::max(year_factor, 0.0);
+    }
+    auto apply_change = [year_factor](double& value, mmDate from_date, mmDate to_date) {
+        const double days = static_cast<double>(to_date.daysSince(from_date));
+        value *= std::pow(year_factor, days / 365.0);
     };
 
     TrxLinkModel::DataA tl_a = TrxLinkModel::instance().find_data_a(

@@ -155,6 +155,10 @@ private:
     wxSizer*              w_plan_btn_sizer   = nullptr;
     wxGauge*              w_plan_gauge       = nullptr;
     std::vector<wxButton*> w_plan_btn_a;
+    // created when a deposit or a provident fund account is shown for the first time
+    std::unique_ptr<GoldTotals> m_deposit_totals;
+    wxGauge*              w_deposit_gauge    = nullptr;
+    wxButton*             w_deposit_btn      = nullptr;
     wxStaticText*         w_info_text        = nullptr;
     wxStaticText*         w_mini_text        = nullptr;
 
@@ -217,6 +221,8 @@ private:
     void createPlanHeader();
     void createPlanButtons();
     void updatePlanControls();
+    void createDepositControls();
+    void updateDepositControls();
     void updateFilter();
     void updateFilterTooltip();
     void updateScheduledToolTip();

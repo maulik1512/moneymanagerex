@@ -361,10 +361,13 @@ void AssetPanel::updateExtraAssetData(int selIndex)
     if (selIndex > -1) {
         const AssetData& asset = this->m_asset_a[selIndex];
         enableEditDeleteButtons(true);
-        const auto& change_rate = (asset.m_change.id() != AssetChange::e_none)
-            ? wxString::Format("%.2f %%", asset.m_change_rate) : "";
+        // jewellery does not use a rate that is stored
+        const AssetChange change = (asset.m_type.id() == AssetType::e_jewellery)
+            ? AssetChange(AssetChange::e_none) : asset.m_change;
+        const wxString change_rate = (change.id() != AssetChange::e_none)
+            ? wxString::Format("%.2f %%", asset.m_change_rate) : wxString("");
         const wxString& miniInfo = " " + wxString::Format(_t("Change in Value: %1$s %2$s"),
-            wxGetTranslation(asset.m_change.name()), change_rate
+            wxGetTranslation(change.name()), change_rate
         );
 
         st->SetLabelText(asset.m_notes);

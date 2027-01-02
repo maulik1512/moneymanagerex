@@ -146,6 +146,15 @@ public:
     double get_jewellery() const { return m_jewellery; }
 };
 
+// Fixed and recurring deposits and PPF accounts that mature within 90 days, or
+// matured and are not closed. Their balances are in the totals already, as for any
+// account; this only lists them. The amount worked out from the rate is an estimate.
+class htmlWidgetDeposits
+{
+public:
+    auto getHTMLText() -> const wxString;
+};
+
 class htmlWidgetCurrency
 {
 public:

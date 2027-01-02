@@ -42,8 +42,16 @@
 
 struct GoldPlan
 {
+    enum STATUS {
+        RUNNING = 0,    // instalments are still to be paid, and nothing was taken out
+        COMPLETED,      // all are paid, and nothing was taken out
+        PARTLY_USED,    // money was taken out, and something is left
+        REDEEMED        // it was used, and less than 1 is left
+    };
+
     struct State
     {
+        STATUS status   = RUNNING;
         double paid_in  = 0.0;  // instalments, without the bonus
         double bonus_in = 0.0;
         double gain     = 0.0;  // negative if it is a loss; without the bonus
@@ -53,6 +61,14 @@ struct GoldPlan
         int    paid     = 0;    // number of complete instalments
         bool   complete = false;
         mmDate next_due = mmDate::invalid(); // valid only if not complete
+
+        // the next instalment is asked for
+        bool is_due() const { return status == RUNNING; }
+        // Money was taken out, so no more instalments are asked for.
+        bool is_used() const { return status == PARTLY_USED || status == REDEEMED; }
+        auto status_name() const -> const wxString;
+        // the balance without the small rest of a redeemed plan
+        double shown_balance() const;
 
         // the result of the whole plan, also after it was used
         bool has_profit() const { return has_gain || bonus_in > 0; }
@@ -73,6 +89,9 @@ struct GoldPlan
     // fill the plan of an account; return false if the account is not a plan
     static bool find(int64 account_id, GoldPlan& plan);
     static bool is_plan(int64 account_id);
+    // The account is a plan from which money was taken out. Its entry in Scheduled
+    // Transactions is not asked for, but it is kept, because this may be undone.
+    static bool is_used_plan(int64 account_id);
     static auto instalment_category() -> int64;
     static auto bonus_category() -> int64;
     static auto gain_category() -> int64;
@@ -98,6 +117,7 @@ struct GoldPlan
     // the monthly entry in Scheduled Transactions, or -1
     auto schedule_id() const -> int64;
     // Update the monthly entry of an earlier version, if there is one. It is
-    // removed when all instalments are paid. No entry is created.
+    // removed when all instalments are paid. It is not changed while money is
+    // taken out, see is_used_plan(). No entry is created.
     bool update_schedule() const;
 };

@@ -161,6 +161,12 @@ bool GoldPlan::is_plan(int64 account_id)
     return find(account_id, plan);
 }
 
+bool GoldPlan::is_used_plan(int64 account_id)
+{
+    GoldPlan plan;
+    return find(account_id, plan) && plan.state().is_used();
+}
+
 // Plans whose account was deleted are left out.
 std::vector<GoldPlan> GoldPlan::find_all()
 {
@@ -248,7 +254,28 @@ GoldPlan::State GoldPlan::state() const
     s.complete = (s.paid >= m_months);
     if (!s.complete)
         s.next_due = due_date(s.paid);
+
+    // a gain or a loss is not in the used money
+    if (s.used >= 0.005)
+        s.status = (s.balance < 1.0 - 0.005) ? REDEEMED : PARTLY_USED;
+    else
+        s.status = s.complete ? COMPLETED : RUNNING;
     return s;
+}
+
+const wxString GoldPlan::State::status_name() const
+{
+    switch (status) {
+    case COMPLETED:   return _t("Instalments Completed");
+    case PARTLY_USED: return _t("Partly Used");
+    case REDEEMED:    return _t("Redeemed");
+    default:          return _t("Paying Instalments");
+    }
+}
+
+double GoldPlan::State::shown_balance() const
+{
+    return (status == REDEEMED && std::abs(balance) < 1.0) ? 0.0 : balance;
 }
 
 double GoldPlan::State::put_in() const
@@ -324,6 +351,9 @@ bool GoldPlan::update_schedule() const
     const State s = state();
     const AccountData* acc_n = account_n();
 
+    // also if the account was closed because nothing is left in the plan
+    if (s.is_used() && !s.complete)
+        return true;
     if (s.complete || !acc_n || !acc_n->is_open())
         return SchedModel::instance().purge_id(sched_id);
 

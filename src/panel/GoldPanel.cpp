@@ -853,14 +853,13 @@ void GoldPanel::loadPlans()
         };
 
         wxString status;
-        if (is_closed)
+        // a plan is closed when nothing is left in it
+        if (is_closed && s.status != GoldPlan::REDEEMED)
             status = _t("Closed");
-        else if (!s.complete)
-            status = (s.next_due < today) ? _t("Instalment Overdue") : _t("Running");
-        else if (s.bonus_in + s_cent < plan.m_bonus)
-            status = _t("Bonus to Be Added");
+        else if (s.is_due() && s.next_due < today)
+            status = _t("Instalment Overdue");
         else
-            status = _t("Ready to Use");
+            status = s.status_name();
         if (!is_closed) {
             total    += s.balance;
             total_in += s.paid_in;
@@ -871,15 +870,19 @@ void GoldPanel::loadPlans()
         const Cell profit = s.has_profit()
             ? Cell{ plan.profit_text(s.profit(), s.paid_in), s.profit() } : Cell();
 
-        const bool has_due = !s.complete && !is_closed;
+        const bool has_due = s.is_due() && !is_closed;
         const mmDate last_date = plan.due_date(plan.m_months - 1);
         wxString info;
-        if (!is_closed)
+        if (has_due)
             info = wxString::Format(
                 _t("Left to Pay: %s, Bonus of the Plan: %s"),
                 cash(std::max(plan.m_monthly * plan.m_months - s.paid_in, 0.0)).text,
                 cash(plan.m_bonus).text
             );
+        else if (!is_closed && s.status == GoldPlan::COMPLETED &&
+            s.bonus_in + s_cent < plan.m_bonus
+        )
+            info = _t("Bonus to Be Added") + ": " + cash(plan.m_bonus - s.bonus_in).text;
         if (s.has_profit())
             info += (info.empty() ? "" : ", ") + _t("Profit/Loss") + ": " + profit.text;
         if (!account_d.m_notes.empty())
@@ -890,7 +893,7 @@ void GoldPanel::loadPlans()
             { wxString::Format("%d / %d", s.paid, plan.m_months), static_cast<double>(s.paid) },
             { has_due ? show_date(s.next_due) : wxString(""), has_due ? date_number(s.next_due) : 0.0 },
             { show_date(last_date), date_number(last_date) },
-            cash(s.paid_in), cash(s.bonus_in), cash(s.balance), { status }, gain, profit
+            cash(s.paid_in), cash(s.bonus_in), cash(s.shown_balance()), { status }, gain, profit
         }, info, s.has_gain });
     }
     m_totals->show({

@@ -156,4 +156,5 @@ enum id
     mmID_MAX,
     // The toolbar settings contain ids: do not change the ids above.
     mmID_GOLD = mmID_MAX + 20000,
+    mmID_DEPOSITS = mmID_MAX + 20001,
 };

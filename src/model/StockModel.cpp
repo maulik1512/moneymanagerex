@@ -213,6 +213,16 @@ double StockModel::calculate_account_balance(const AccountData& account_d, const
     return balance;
 }
 
+// When everything is sold, the remaining cost is exactly 0. The additions are not
+// exact, so a very small part of a share can be left, with a part of the cost.
+static void clear_if_sold(double& total_shares, double& total_initial_value)
+{
+    if (total_shares < 1e-9) {
+        total_shares = 0;
+        total_initial_value = 0;
+    }
+}
+
 // Returns the realized gain/loss of the stock due to sold shares.
 // If the optional parameter to_base_curr = true is passed values are converted
 // to base currency.
@@ -236,10 +246,8 @@ double StockModel::calculate_realized_gain(const Data& stock_d, bool to_base_cur
         const TrxData* trx_n = TrxModel::instance().get_idN_data_n(
             tl_d.m_trx_id
         );
-        if (trx_n && trx_n->m_id > 0 &&
-            // FIXME: ignore void transactions
-            !trx_n->is_deleted()
-        )
+        // the same transactions as in update_data_position()
+        if (trx_n && trx_n->m_id > 0 && trx_n->is_valid())
             trx_a.push_back(*trx_n);
     }
     if (PrefModel::instance().getUseTransDateTime())
@@ -282,6 +290,7 @@ double StockModel::calculate_realized_gain(const Data& stock_d, bool to_base_cur
 
         if (total_initial_value < 0)
             total_initial_value = 0;
+        clear_if_sold(total_shares, total_initial_value);
 
         avg_share_price = (total_shares > 0)
             ? total_initial_value / total_shares
@@ -318,10 +327,8 @@ double StockModel::calculate_unrealiazed_gain(const Data& stock_d, bool to_base_
             const TrxData* trx_d = TrxModel::instance().get_idN_data_n(
                 tl_d.m_trx_id
             );
-            if (trx_d && trx_d->m_id > 0 &&
-                // FIXME: ignore void transactions
-                !trx_d->is_deleted()
-            )
+            // the same transactions as in update_data_position()
+            if (trx_d && trx_d->m_id > 0 && trx_d->is_valid())
                 trx_a.push_back(*trx_d);
         }
         if (PrefModel::instance().getUseTransDateTime())
@@ -350,6 +357,7 @@ double StockModel::calculate_unrealiazed_gain(const Data& stock_d, bool to_base_
             }
 
             if (total_initial_value < 0) total_initial_value = 0;
+            clear_if_sold(total_shares, total_initial_value);
             if (total_shares > 0) avg_share_price = total_initial_value / total_shares;
         }
         conv_rate = CurrencyHistoryModel::instance().get_id_date_rate(
@@ -430,6 +438,7 @@ void StockModel::update_data_position(StockData* stock_n)
 
         if (total_initial_value < 0)
             total_initial_value = 0;
+        clear_if_sold(total_shares, total_initial_value);
         if (total_shares > 0)
             avg_share_price = total_initial_value / total_shares;
 

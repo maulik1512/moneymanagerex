@@ -109,6 +109,7 @@
         <div id="left">
             <TMPL_VAR ACCOUNTS>
             <TMPL_VAR GOLD_HELD>
+            <TMPL_VAR DEPOSITS_SOON>
             <TMPL_VAR CURRENCY_RATES>
         </div>
         <div id="right">

@@ -405,6 +405,11 @@ static std::map<int64, double> mint_costs(
         cost = std::max(cost, 0.0);
         if (entry.kind == DigitalGold::KIND_MINT)
             cost_m[entry.trx_d.m_id] = -entry.grams * average;
+        // all is sold or used: no cost is left
+        if (held < s_gram) {
+            held = 0.0;
+            cost = 0.0;
+        }
         if (held > 0)
             average = cost / held;
     }
